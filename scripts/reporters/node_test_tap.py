@@ -168,7 +168,12 @@ def emit(points):
             print(f"  # {summary}\n  ---\n  message: '{summary.replace(chr(39), chr(39) * 2)}'\n  ...")
 
 
-def bail(reason, code):
+def bail(reason, code, detail=""):
+    if detail:
+        lines = [line.rstrip() for line in detail.splitlines() if line.strip()][-15:]
+        if lines:
+            snippet = "\n".join(lines)[-900:]
+            print(snippet, file=sys.stderr)
     print(f"Bail out! {reason}")
     return code if code > 0 else 128 - code if code < 0 else 1
 
@@ -192,7 +197,7 @@ def main(argv=None):
         return bail("node launch failed (code=127)", 127)
     code = child.returncode
     if code in (126, 127) or code < 0:
-        return bail(f"node launch failed (code={code})", code)
+        return bail(f"node launch failed (code={code})", code, child.stderr)
     try:
         lines = child.stdout.splitlines()
         if not lines or lines[0] not in ("TAP version 13", "TAP version 14"):
@@ -201,7 +206,7 @@ def main(argv=None):
         if bool(code) != any(status == "fail" for _, status, _ in points):
             raise ValueError("Node exit and TAP result disagree")
     except (ValueError, RecursionError) as error:
-        return bail(str(error), code)
+        return bail(str(error), code, child.stderr or child.stdout)
     emit(points)
     return code
 

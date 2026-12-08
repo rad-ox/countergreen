@@ -104,7 +104,12 @@ def emit(points):
             print(f"  # {summary}\n  ---\n  message: '{summary.replace(chr(39), chr(39) * 2)}'\n  ...")
 
 
-def bail(reason, code):
+def bail(reason, code, detail=""):
+    if detail:
+        lines = [line.rstrip() for line in detail.splitlines() if line.strip()][-15:]
+        if lines:
+            snippet = "\n".join(lines)[-900:]
+            print(snippet, file=sys.stderr)
     print(f"Bail out! {reason}")
     return code if code > 0 else 128 - code if code < 0 else 1
 
@@ -128,18 +133,18 @@ def main(argv=None):
         return bail("cargo launch failed (code=124)", 124)
     code = child.returncode
     if code in (126, 127) or code < 0:
-        return bail(f"cargo launch failed (code={code})", code)
+        return bail(f"cargo launch failed (code={code})", code, child.stderr)
     output = child.stdout + "\n" + child.stderr
     if BUILD_ERROR.search(output):
-        return bail("cargo build or test harness error", code)
+        return bail("cargo build or test harness error", code, child.stderr or child.stdout)
     try:
         points = parse(output)
     except ValueError:
-        return bail("cargo build or test harness error", code)
+        return bail("cargo build or test harness error", code, child.stderr or child.stdout)
     if not any(status != "ignored" for _, status, _ in points):
-        return bail("zero tests executed", code)
+        return bail("zero tests executed", code, child.stderr or child.stdout)
     if bool(code) != any(status == "FAILED" for _, status, _ in points):
-        return bail("cargo build or test harness error", code)
+        return bail("cargo build or test harness error", code, child.stderr or child.stdout)
     emit(points)
     return code
 

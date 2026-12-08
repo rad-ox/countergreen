@@ -223,11 +223,14 @@ def summarize_phases(record_doc, receipt_doc):
         if not isinstance(obs, dict):
             continue
         run = runs.get(name) if isinstance(runs.get(name), dict) else None
+        outcome = obs.get("outcome")
+        tail = (run.get("output_tail") or "").strip() if run is not None else ""
         phases[name] = {
-            "outcome": obs.get("outcome"),
+            "outcome": outcome,
             "exit_codes": obs.get("exit_codes"),
             "failure_signature": obs.get("failure_signature") or None,
             "duration_ms": run.get("duration_ms") if run is not None else None,
+            "error_tail": tail or None if outcome != "PASS" else None,
         }
     return phases
 
@@ -415,6 +418,7 @@ def review(args):
         sandbox_network_denied=sandbox_meta.get("network_denied"),
         cleanup_verified=sandbox_meta.get("cleanup_verified"),
         phases=phases,
+        error_tail_scope="stderr_last_attempt",
         warnings=warnings,
         wall_s=round(time.monotonic() - started, 3),
         record_path=str(record),

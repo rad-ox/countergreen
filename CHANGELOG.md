@@ -1,6 +1,32 @@
 # Changelog
 
-## v0.2.1 — Unreleased (local)
+## v0.2.2
+
+- **Per-phase `error_tail` & reporter stderr mirroring:** `scripts/review_replay.py`
+  now surfaces `error_tail` on non-`PASS` phases (`null` on `PASS`) with
+  `error_tail_scope: "stderr_last_attempt"`, while the Cargo, Node.js, and V
+  TAP bridges mirror the last 15 lines (`<= 900` chars) of failing compiler or
+  runtime diagnostics to stderr before `Bail out!`. Updated `SKILL.md` §4 to
+  keep `--out-dir` and `--cache-dir` outside `$TMP` and `$REPO`.
+- **Scoped intake (`cg intake --scope <path_prefix>`) & cross-file sibling fix:**
+  Added component-boundary `--scope` filtering in `cg/intake` + `cmd/cg` so
+  large multi-file diffs can focus the `<= 3 KiB` Markdown brief and
+  `callee_consumers` / `unpatched_sibling_callers` on one subsystem while
+  retaining global changed-doc detection and excluding already-edited
+  cross-file callers (`all_ranges`). Briefs with omitted frames now print
+  sibling coverage and `--scope` guidance.
+- **Deterministic pre-commit worktree snapshots (`scripts/worktree_snapshot.py`):**
+  Pure stdlib MIT helper that builds a deterministic unreachable Git commit
+  from a dirty working tree via an ephemeral `GIT_INDEX_FILE` (zero index/ref
+  mutations, `.gitignore`-honored, cache-stable SHA, fail-closed on unmerged
+  conflicts/dirty submodules/sparse checkouts, plus `--tracked-only`).
+- **V test TAP bridge (`scripts/reporters/v_test_tap.py`) & runner profile:**
+  Pure stdlib MIT TAP 14 bridge wrapping `v ... -stats run <file_test.v>` that
+  strictly separates genuine assertion failures from propagated errors, panics,
+  and compile errors (`Bail out!` + stderr tail → `ERROR`), plus
+  `examples/runners/v-hermetic.toml`.
+
+## v0.2.1
 
 - **LLM-first `SKILL.md` (`<= 2,500` est. tokens):** Turn-minimized 2–4 turn
   workflow with inline `review_replay.py` template, exact 7-value oracle enum,

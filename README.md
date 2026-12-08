@@ -95,7 +95,8 @@ python3 -B scripts/review_replay.py --cg-bin cg \
 | Helper Script | Purpose |
 |---|---|
 | [`scripts/cg_demo.py`](scripts/cg_demo.py) | Self-contained 5-second false-green demo exercising `cg intake --as md`, `review_replay.py --oracle`, and `V ↔ MIT` verification. |
-| [`scripts/review_replay.py`](scripts/review_replay.py) | Preferred strict replay driver: `--oracle PATH:LINE`, `--candidate-file`/`--variant-file`, `--cache-dir`, 2 MiB stream default, V↔MIT parity check, review card rendering, and decision-ready stdout JSON. |
+| [`scripts/review_replay.py`](scripts/review_replay.py) | Preferred strict replay driver: `--oracle PATH:LINE`, `--candidate-file`/`--variant-file`, `--cache-dir`, 2 MiB stream default, per-phase `error_tail`, V↔MIT parity check, review card rendering, and decision-ready stdout JSON. |
+| [`scripts/worktree_snapshot.py`](scripts/worktree_snapshot.py) | Deterministic pre-commit snapshot helper: creates an unreachable Git commit from a dirty working tree (zero index/ref mutations, `.gitignore`-honored, cache-stable SHA) to pass as `--head-ref`. |
 | [`scripts/replay_witness.py`](scripts/replay_witness.py) | Fallback only when `cg` is unavailable: record-only, exit-code-only replay (no receipt or sandbox). |
 | [`scripts/stryker_triage.py`](scripts/stryker_triage.py) | Optional BYO Stryker v1/v2 triage against changed lines and pinned hashes without altering raw `Timeout` statuses. |
 | [`scripts/budget_select.py`](scripts/budget_select.py) | Optional additions-only budget ranking; never recommends deleting tests. |
@@ -131,7 +132,7 @@ See **[EDITIONS.md](EDITIONS.md)** for the full Free / Pro / Enterprise capabili
 | Pro | `cg-pro blind` | Dual-compartment isolated BASE oracle review and owner-question ranking. |
 | Enterprise | `cg-enterprise attest` | OpenSSH evidence attestations and signed policy/runner bundles (`--sign-policy`). |
 
-For hermetic replay, use repeatable `--env-pass KEY` and `--env-set KEY=VALUE`. Starter runner profiles include [`pytest-hermetic.toml`](examples/runners/pytest-hermetic.toml), [`vitest-hermetic.toml`](examples/runners/vitest-hermetic.toml), [`go-hermetic.toml`](examples/runners/go-hermetic.toml), [`cargo-hermetic.toml`](examples/runners/cargo-hermetic.toml), and [`node-test-hermetic.toml`](examples/runners/node-test-hermetic.toml), and the [Cargo](scripts/reporters/cargo_tap.py) / [Node.js](scripts/reporters/node_test_tap.py) bridges adapt runner output to TAP.
+For hermetic replay, use repeatable `--env-pass KEY` and `--env-set KEY=VALUE`. Starter runner profiles include [`pytest-hermetic.toml`](examples/runners/pytest-hermetic.toml), [`vitest-hermetic.toml`](examples/runners/vitest-hermetic.toml), [`go-hermetic.toml`](examples/runners/go-hermetic.toml), [`cargo-hermetic.toml`](examples/runners/cargo-hermetic.toml), [`node-test-hermetic.toml`](examples/runners/node-test-hermetic.toml), and [`v-hermetic.toml`](examples/runners/v-hermetic.toml), and the [Cargo](scripts/reporters/cargo_tap.py) / [Node.js](scripts/reporters/node_test_tap.py) / [V](scripts/reporters/v_test_tap.py) bridges adapt runner output to TAP.
 
 The [Shadow CI template](templates/workflows/countergreen-shadow.yml) runs non-blocking shadow reviews in GitHub Actions and publishes a Markdown job summary only when dual V↔MIT verification passes (see [`docs/pilot/S4-PILOT-PROTOCOL.md`](docs/pilot/S4-PILOT-PROTOCOL.md) and [`evals/s4_shadow_pilot.py`](evals/s4_shadow_pilot.py)).
 

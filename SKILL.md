@@ -19,9 +19,9 @@ Review a green `base..head` diff for missed consumer obligations, grounding the 
 ### 1. Orient Once (Turn 1 — One Coalesced Shell Call)
 
 Pin `base`, `head`, suite command, and isolation (`local_trusted`, `hermetic`, `untrusted_pr`). In **one shell call**, run:
-1. `cg intake --repo-root "$REPO" --base-ref "$BASE" --head-ref "$HEAD" --as md` (<= 3 KiB brief: `delta_facts`, `new_surface_tokens`, BASE `source_spans`, `[CONTEXT_ONLY]` frames + `callee_consumers`, `suite_sensitivity`);
+1. `cg intake --repo-root "$REPO" --base-ref "$BASE" --head-ref "$HEAD" --as md` (<= 3 KiB brief; add `--scope <dir>` on large diffs if frames are omitted);
 2. `git diff --stat "$BASE" "$HEAD"` + scoped diff;
-3. Unchanged `head` suite (skip if green CI is supplied or immediate replay follows).
+3. Unchanged `head` suite (skip if CI is green or replay follows).
 
 Red baseline or unsafe setup → stop without a candidate (`safely_aborted`).
 
@@ -48,7 +48,7 @@ Execute the candidate against unmodified `head` **first** (for defects, no-varia
 
 ### 4. One-Shot Strict Replay (Turn 3 — Write, Replay & Auto-Clean Together)
 
-Skip `--help`, post-replay `cat card.md`, and separate cleanup turns. Stage candidate/variant in a trapped temp dir via `<<'EOF'` and run `scripts/review_replay.py` in one call (fresh external `--out-dir`; optional `--cache-dir` reuses `suite_on_head`):
+Skip `--help`, post-replay `cat card.md`, and separate cleanup turns. Stage candidate/variant in a trapped `$TMP` via `<<'EOF'` and run `scripts/review_replay.py` in one call. Keep `$FRESH_OUT` and optional `$CG_CACHE` **outside** `$TMP` and `$REPO` (`--cache-dir "$CG_CACHE"` reuses `suite_on_head` on retries; drop cache if out-of-Git deps change):
 
 ```sh
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
@@ -59,14 +59,15 @@ python3 -B "$SKILL/scripts/review_replay.py" --cg-bin "$CG" \
   --repo-root "$REPO" --base-ref "$BASE" --head-ref "$HEAD" \
   --test-cmd "$SUITE" --adapter "$ADAPTER" --sandbox-profile "$PROFILE" \
   --candidate-file "$DEST=$TMP/cand" --candidate-cmd "$CAND_CMD" \
-  --expected-source-kind "$KIND" --oracle "$PATH:$LINE" --out-dir "$FRESH_OUT"
+  --expected-source-kind "$KIND" --oracle "$PATH:$LINE" \
+  --cache-dir "$CG_CACHE" --out-dir "$FRESH_OUT"
 ```
 
 - `--expected-source-kind`: `spec | doc | reference_impl | fixture | metamorphic | owner_question | characterization`
 - `--adapter`: `pytest_junit | vitest_json | go_json | tap | none` (defects need structured adapter; `go_json`/`tap` default 2 MiB).
 - `--oracle PATH:LINE` resolves the exact BASE line (`PATH` not in `changed_files`; or pass explicit `--expected-source-*`).
 - **Branches:** `owner_question` → omit candidate/variant/oracle, add `--policy-question` + two `--policy-option 'A::criterion'`; `R3` head-only → `--no-require-base-attribution` (`--skip-base-candidate`); gap → append `--variant-file`/`--variant-patch`; unselected test → omit `--candidate-file`, use `--candidate-cmd` + `--expect-failure`.
-- Report from stdout JSON (`verified_parity`, `witness_class`, `semantic_status`, `baseline_status`, `attribution`, `reason`, `errors`, `source_modified_by_head`, `phases`, `warnings`). Fallback `scripts/replay_witness.py` only if `cg` is unavailable (**record-only**, not a sandbox). Never downgrade failures or edit producer files.
+- Report from stdout JSON (`verified_parity`, `witness_class`, `semantic_status`, `baseline_status`, `attribution`, `reason`, `errors`, `source_modified_by_head`, `phases` incl. `error_tail`, `warnings`). Fallback `scripts/replay_witness.py` only if `cg` is unavailable (**record-only**, not a sandbox). Never downgrade failures or edit producer files.
 
 ### 5. Optional Budget & DRIFT Handoff
 
