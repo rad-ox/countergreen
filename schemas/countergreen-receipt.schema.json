@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "countergreen.receipt/1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "record_sha256", "policy_sha256", "rules_version", "owner_decision", "replay_status", "semantic_status", "attribution", "completion_state", "reason", "oracle", "module_provenance", "phases", "sandbox", "errors"],
+  "properties": {
+    "schema": { "const": "countergreen.receipt/1" },
+    "record_sha256": { "anyOf": [{ "$ref": "#/$defs/sha256" }, { "const": "" }] },
+    "policy_sha256": { "anyOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+    "rules_version": { "const": "1" },
+    "owner_decision": { "type": "null" },
+    "replay_status": { "enum": ["baseline_stable", "variant_survives", "candidate_passes", "candidate_assert_fails", "inconclusive"] },
+    "semantic_status": { "enum": ["gap_witness", "defect_witness", "behavioral_divergence", "unresolved_policy", "variant_already_caught", "candidate_non_discriminating", "invalid_oracle", "inconclusive"] },
+    "attribution": { "enum": ["introduced_candidate", "preexisting_candidate", "contract_change", "not_applicable", "unknown"] },
+    "completion_state": { "enum": ["completed", "partial", "failed", "safely_aborted"] },
+    "reason": { "type": "string" },
+    "oracle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ref", "blob_rev", "blob_path", "blob_sha256", "quote", "quote_verified", "whitespace_policy", "source_modified_by_head"],
+      "properties": {
+        "kind": { "enum": ["spec", "doc", "reference_impl", "fixture", "metamorphic", "owner_question", "characterization"] },
+        "ref": { "$ref": "#/$defs/nullableString" },
+        "blob_rev": { "$ref": "#/$defs/nullableString" },
+        "blob_path": { "$ref": "#/$defs/nullableString" },
+        "blob_sha256": { "$ref": "#/$defs/nullableString" },
+        "quote": { "$ref": "#/$defs/nullableString" },
+        "quote_verified": { "type": ["boolean", "null"] },
+        "whitespace_policy": { "enum": ["verbatim", "normalized_ws"] },
+        "source_modified_by_head": { "type": "boolean" }
+      }
+    },
+    "module_provenance": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["phase", "module", "resolved_path", "sha256", "in_expected_tree"],
+        "properties": {
+          "phase": { "enum": ["suite_on_head", "suite_on_variant", "candidate_on_head", "candidate_on_variant", "combined_on_head", "combined_on_variant", "candidate_on_base"] },
+          "module": { "type": "string" },
+          "resolved_path": { "type": "string" },
+          "sha256": { "$ref": "#/$defs/sha256" },
+          "in_expected_tree": { "type": "boolean" }
+        }
+      }
+    },
+    "phases": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["suite_on_head", "suite_on_variant", "candidate_on_head", "candidate_on_variant", "combined_on_head", "combined_on_variant", "candidate_on_base"],
+      "properties": {
+        "suite_on_head": { "$ref": "#/$defs/nullablePhaseObs" },
+        "suite_on_variant": { "$ref": "#/$defs/nullablePhaseObs" },
+        "candidate_on_head": { "$ref": "#/$defs/nullablePhaseObs" },
+        "candidate_on_variant": { "$ref": "#/$defs/nullablePhaseObs" },
+        "combined_on_head": { "$ref": "#/$defs/nullablePhaseObs" },
+        "combined_on_variant": { "$ref": "#/$defs/nullablePhaseObs" },
+        "candidate_on_base": { "$ref": "#/$defs/nullablePhaseObs" }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "backend", "network_denied", "cleanup_verified"],
+      "properties": {
+        "profile": { "enum": ["local_trusted", "hermetic", "untrusted_pr"] },
+        "backend": { "enum": ["worktree", "bwrap", "oci"] },
+        "network_denied": { "type": "boolean" },
+        "cleanup_verified": { "type": "boolean" }
+      }
+    },
+    "errors": { "$ref": "#/$defs/strings" }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$" },
+    "nullableString": { "type": ["string", "null"] },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "nonnegativeInteger": { "type": "integer", "minimum": 0 },
+    "nullablePhaseObs": { "anyOf": [{ "$ref": "#/$defs/PhaseObs" }, { "type": "null" }] },
+    "PhaseObs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "passed", "failed", "timed_out", "consistent", "exit_codes", "adapter", "outcome", "test_ids", "failure_signature"],
+      "properties": {
+        "total": { "$ref": "#/$defs/nonnegativeInteger" },
+        "passed": { "$ref": "#/$defs/nonnegativeInteger" },
+        "failed": { "$ref": "#/$defs/nonnegativeInteger" },
+        "timed_out": { "$ref": "#/$defs/nonnegativeInteger" },
+        "consistent": { "type": "boolean" },
+        "exit_codes": { "type": "array", "items": { "type": "integer" } },
+        "adapter": { "enum": ["none", "pytest_junit", "vitest_json", "go_json", "tap"] },
+        "outcome": { "enum": ["PASS", "ASSERT_FAIL", "ERROR", "SKIP", "ZERO_TESTS", "TIMEOUT", "FLAKY", "INVENTORY_MISMATCH"] },
+        "test_ids": { "$ref": "#/$defs/strings" },
+        "failure_signature": { "type": "string" }
+      }
+    }
+  }
+}

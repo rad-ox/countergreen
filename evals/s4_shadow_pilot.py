@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Replay reviewed Countergreen jobs and report bounded shadow-pilot evidence."""
+
+import argparse
+from collections import Counter
+import json
+import math
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+
+VALUE_OPTIONS = (
+    "test_cmd", "adapter", "sandbox_profile", "repeats", "timeout", "max_output_bytes",
+    "expect_failure", "cache_dir",
+    "variant_patch", "variant_summary", "candidate_patch", "candidate_cmd",
+    "candidate_summary", "expected_source_kind", "expected_source_ref",
+    "expected_source_quote", "expected_source_file", "expected_source_blob_rev",
+    "expected_source_blob_path", "policy_question", "combined_cmd",
+    "whitespace_policy", "config",
+)
+FILE_OPTIONS = {"variant_patch", "candidate_patch", "expected_source_file", "config"}
+MAX_OUTPUT_BYTES_CAP = 16 * 1024 * 1024
+REPEATED_OPTIONS = (
+    "allow_candidate_path", "policy_option", "mount_ro", "env_set", "check_module",
+)
+SWITCHES = ("require_combined", "require_base_attribution", "skip_base_candidate")
+REQUIRED = {"id", "repo", "base", "head", "test_cmd", "expected_source_kind", "sandbox_profile"}
+SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def invoke(argv, cwd, env=None):
+    return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, check=False)
+
+
+def git(repo, *args):
+    return subprocess.check_output(
+        ["git", "--no-optional-locks", "-C", repo, *args], stderr=subprocess.PIPE, timeout=30
+    )
+
+
+def snapshot(repo):
+    return (
+        git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"),
+        git(repo, "worktree", "list", "--porcelain", "-z"),
+        git(repo, "rev-parse", "HEAD"),
+    )
+
+
+def text(value):
+    return isinstance(value, str) and bool(value.strip()) and "\0" not in value
+
+
+def load_jobs(manifest):
+    wire = json.loads(manifest.read_bytes())
+    if not isinstance(wire, dict) or set(wire) != {"jobs"} or not isinstance(wire["jobs"], list) or not wire["jobs"]:
+        raise ValueError("manifest must contain a nonempty jobs array")
+    seen = set()
+    jobs = []
+    for job in wire["jobs"]:
+        if not isinstance(job, dict) or not REQUIRED <= job.keys():
+            raise ValueError("job is missing required fields")
+        unknown = job.keys() - REQUIRED - set(VALUE_OPTIONS + REPEATED_OPTIONS + SWITCHES)
+        if unknown:
+            raise ValueError(f"unknown job fields: {', '.join(sorted(unknown))}")
+        if not all(text(job[field]) for field in REQUIRED):
+            raise ValueError("required job fields must be nonempty strings")
+        job_id = job["id"]
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", job_id) or job_id.casefold() in seen:
+            raise ValueError("job IDs must be unique and safe Markdown filenames")
+        seen.add(job_id.casefold())
+        if job["sandbox_profile"] not in {"hermetic", "untrusted_pr"}:
+            raise ValueError(f"{job_id}: a hermetic or untrusted_pr sandbox is required")
+        repo = (manifest.parent / job["repo"]).resolve(strict=True)
+        root = Path(os.fsdecode(git(repo, "rev-parse", "--show-toplevel").rstrip(b"\n"))).resolve()
+        if root != repo:
+            raise ValueError(f"{job_id}: repo must be the checkout root")
+        base, head = (
+            git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
+            for ref in (job["base"], job["head"])
+        )
+        options = ["--repo-root", repo, "--base-ref", base, "--head-ref", head]
+        for key in VALUE_OPTIONS:
+            if key not in job:
+                continue
+            value = job[key]
+            if key == "max_output_bytes":
+                if type(value) is not int or not 1 <= value <= MAX_OUTPUT_BYTES_CAP:
+                    raise ValueError(
+                        f"{job_id}: max_output_bytes must be an integer in 1..{MAX_OUTPUT_BYTES_CAP}"
+                    )
+                value = str(value)
+            elif (key == "repeats" and type(value) is int
+                    or key == "timeout" and type(value) in {int, float}):
+                value = str(value)
+            if not text(value):
+                raise ValueError(f"{job_id}: {key} must have a nonempty value")
+            if key in FILE_OPTIONS:
+                value = (manifest.parent / value).resolve(strict=True)
+                if not value.is_file():
+                    raise ValueError(f"{job_id}: {key} must point to a file")
+            elif key == "cache_dir":
+                value = (manifest.parent / value).resolve()
+                if value.is_relative_to(repo):
+                    raise ValueError(f"{job_id}: cache_dir must be outside the pilot checkout")
+            options.extend(("--" + key.replace("_", "-"), value))
+        for key in REPEATED_OPTIONS:
+            values = job.get(key, [])
+            if not isinstance(values, list) or not all(text(value) for value in values):
+                raise ValueError(f"{job_id}: {key} must be an array of nonempty strings")
+            for value in values:
+                options.extend(("--" + key.replace("_", "-"), value))
+        for key in SWITCHES:
+            enabled = job.get(key, False)
+            if type(enabled) is not bool:
+                raise ValueError(f"{job_id}: {key} must be boolean")
+            if enabled:
+                options.append("--" + key.replace("_", "-"))
+        jobs.append((job_id, repo, base, head, options))
+    return jobs
+
+
+def evidence_object(raw):
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def replay_job(cg, verifier, job, work, card):
+    job_id, repo, base, head, options = job
+    row = dict(id=job_id, base=base, head=head, semantic_status="missing_evidence",
+               parity=False, verified=False, card_rendered=False, errors=[])
+    errors = row["errors"]
+    start = time.monotonic()
+    env = dict(os.environ, TMPDIR=str(work))
+
+    def run(*argv):
+        return invoke(argv, work, env)
+
+    record, receipt, cli_json, blob = (
+        work / name for name in ("record.json", "receipt.json", "cli.json", "oracle.blob")
+    )
+    try:
+        result = run(cg, "replay", *options, "--strict-receipt", "--out", record, "--receipt-out", receipt)
+        row["replay_exit"] = result.returncode
+        if result.returncode:
+            errors.append(f"replay exited {result.returncode}")
+        if not (record.is_file() and receipt.is_file()):
+            errors.append("replay did not emit a record/receipt pair")
+            return row
+        record_data = evidence_object(record.read_bytes())
+        receipt_data = evidence_object(receipt.read_bytes())
+        valid_envelopes = True
+        for document, schema in ((record_data, "countergreen.record/1"),
+                                 (receipt_data, "countergreen.receipt/1")):
+            if document.get("schema") != schema or document.get("owner_decision", False) is not None:
+                errors.append(f"invalid envelope or non-null owner decision for {schema}")
+                valid_envelopes = False
+        args = ["--record", record, "--receipt", receipt]
+        oracle = receipt_data.get("oracle")
+        if isinstance(oracle, dict) and (oracle.get("blob_rev") or oracle.get("blob_path")):
+            revision, path = oracle.get("blob_rev"), oracle.get("blob_path")
+            try:
+                if not isinstance(revision, str) or not SHA.fullmatch(revision) or not text(path):
+                    raise ValueError("invalid pinned oracle")
+                blob.write_bytes(git(repo, "cat-file", "blob", f"{revision}:{path}"))
+                args.extend(("--blob", blob))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                errors.append("could not recover pinned oracle blob")
+                return row
+        v = run(cg, "verify", *args, "--json")
+        cli_json.write_bytes(v.stdout)
+        mit = run(*verifier, *args, "--compare-cli", cli_json, "--json")
+        checks = evidence_object(v.stdout), evidence_object(mit.stdout)
+        row["parity"] = v.returncode == mit.returncode and v.returncode in (0, 1) and all(
+            check.get("ok") is (v.returncode == 0) for check in checks
+        )
+        row["verified"] = row["parity"] and v.returncode == 0
+        if not row["verified"]:
+            errors.append(f"verification failed (V={v.returncode}, MIT={mit.returncode})")
+        md = run(cg, "verify", *args, "--as", "md")
+        if valid_envelopes and row["verified"] and md.returncode == 0 and b"\nOwner decision: null" in md.stdout:
+            if card is not None:
+                with card.open("xb") as stream:
+                    stream.write(md.stdout)
+            row["card_rendered"] = True
+        elif md.returncode or b"\nOwner decision: null" not in md.stdout:
+            errors.append(f"review card invalid (V={md.returncode})")
+        status = receipt_data.get("semantic_status")
+        if row["verified"] and text(status):
+            row["semantic_status"] = status
+            row["witness_class"] = record_data.get("witness_class")
+            row["completion_state"] = record_data.get("completion_state")
+            row["replay_reason"] = receipt_data.get("reason")
+            row["sandbox"] = receipt_data.get("sandbox")
+            phase_failures = {
+                name: obs["failure_signature"]
+                for name, obs in (receipt_data.get("phases") or {}).items()
+                if isinstance(obs, dict) and obs.get("failure_signature")
+            }
+            if phase_failures:
+                row["phase_failures"] = phase_failures
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        errors.append(str(error))
+    finally:
+        row["wall_s"] = time.monotonic() - start
+    return row
+
+
+def pilot(cg, verifier, manifest, out, cards_dir=None):
+    manifest, out = manifest.resolve(), out.resolve()
+    cards_dir = cards_dir.resolve() if cards_dir is not None else None
+    jobs = load_jobs(manifest)
+    repos = {repo: snapshot(repo) for repo in sorted({job[1] for job in jobs})}
+    for repo, (status, worktrees, _) in repos.items():
+        if status or worktrees.count(b"\0worktree ") or not worktrees.startswith(b"worktree "):
+            raise ValueError(f"pilot requires a clean, dedicated single-worktree checkout: {repo}")
+    paths = [out]
+    if cards_dir is not None:
+        paths.extend((cards_dir / f"{job[0]}.md").resolve() for job in jobs)
+        if cards_dir == out:
+            raise ValueError("report path must differ from the cards directory")
+    if len(set(paths)) != len(paths) or any(path.exists() for path in paths):
+        raise ValueError("report and card output paths must be distinct and new")
+    if cards_dir is not None:
+        paths.append(cards_dir)
+    if any(path.is_relative_to(repo) for path in paths for repo in repos):
+        raise ValueError("report, scratch and card output must be outside pilot checkouts")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if cards_dir is not None:
+        cards_dir.mkdir(parents=True, exist_ok=True)
+    rows = []
+    with tempfile.TemporaryDirectory(prefix=".s4-shadow-", dir=out.parent) as scratch:
+        for job in jobs:
+            work = Path(scratch) / job[0]
+            work.mkdir()
+            card = cards_dir / f"{job[0]}.md" if cards_dir is not None else None
+            rows.append(replay_job(cg, verifier, job, work, card))
+    cleanliness = {"clean_repos": 0, "dirty_repos": 0, "leftover_worktrees": 0, "unknown_repos": 0}
+    unauthorized = 0
+    for repo, before in repos.items():
+        try:
+            after = snapshot(repo)
+        except (OSError, subprocess.SubprocessError):
+            cleanliness["unknown_repos"] += 1
+            continue
+        cleanliness["dirty_repos"] += int(bool(after[0]))
+        cleanliness["leftover_worktrees"] += after[1].count(b"\0worktree ")
+        cleanliness["clean_repos"] += int(after == before)
+        unauthorized += int(after != before)
+    times = sorted(row["wall_s"] for row in rows)
+    report = dict(
+        total_prs=len(rows), by_semantic_status=dict(Counter(row["semantic_status"] for row in rows)),
+        v_mit_parity=sum(row["parity"] for row in rows), verified_pairs=sum(row["verified"] for row in rows),
+        cards_rendered=sum(row["card_rendered"] for row in rows),
+        median_wall_s=statistics.median(times), p95_wall_s=times[math.ceil(0.95 * len(times)) - 1],
+        unauthorized_modifications=unauthorized if not cleanliness["unknown_repos"] else None,
+        external_human_pilot_completed=False, cleanliness=cleanliness, jobs=rows,
+    )
+    with out.open("x", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+    return report
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    for name in ("cg-bin", "verifier-bin", "manifest", "out", "cards-dir"):
+        parser.add_argument("--" + name, type=Path, required=name != "cards-dir")
+    args = parser.parse_args(argv)
+    try:
+        cg = args.cg_bin.resolve(strict=True)
+        verifier = args.verifier_bin.resolve(strict=True)
+        command = (sys.executable, "-B", verifier) if verifier.suffix == ".py" else (verifier,)
+        report = pilot(cg, command, args.manifest, args.out, args.cards_dir)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"s4-shadow-pilot: {error}", file=sys.stderr)
+        return 2
+    if report["unauthorized_modifications"] != 0 or any(row["errors"] for row in report["jobs"]):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

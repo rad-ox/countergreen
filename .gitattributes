@@ -1,0 +1,14 @@
+*.v text eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.supp text eol=lf
+*.html text eol=lf
+*.js text eol=lf
+*.patch text eol=lf
+Makefile text eol=lf
+toolchain.lock text eol=lf
+v.mod text eol=lf
+.drift/**/*.toml merge=drift

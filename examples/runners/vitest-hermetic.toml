@@ -1,0 +1,6 @@
+# Supply a sandbox-visible Node and an approved, preinstalled node_modules mount.
+name = "vitest-hermetic"
+argv = ["node", "node_modules/vitest/vitest.mjs", "run"]
+adapter = "vitest_json"
+timeout_ms = 60000
+env_defaults = { TERM = "dumb", COLUMNS = "80", LC_ALL = "C.UTF-8" }

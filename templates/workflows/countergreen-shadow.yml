@@ -1,0 +1,143 @@
+name: Countergreen shadow review
+
+# Copy to .github/workflows on a trusted branch. Run manually on a reviewed ref;
+# do not wire this template to pull_request_target or make it a required check.
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: Base of the reviewed diff (use the actual PR base if not HEAD~1)
+        default: HEAD~1
+        type: string
+      oracle_path:
+        description: Repository-relative path to an unchanged oracle document at BASE
+        required: true
+        type: string
+      candidate_cmd:
+        description: Literal command for the candidate (adapt the example to your suite)
+        default: python3 -m pytest -q tests/test_countergreen_candidate.py
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  shadow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - name: Check out the reviewed pilot ref
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: pilot
+          fetch-depth: 0 # Resolve the selected base, including HEAD~1.
+          persist-credentials: false
+
+      # Configure these repository variables with the trusted public release repository
+      # (e.g. rad-ox/countergreen) and its pinned semantic version (e.g. 0.2.1).
+      - name: Require a pinned Countergreen release
+        env:
+          ENGINE_REPOSITORY: ${{ vars.COUNTERGREEN_REPOSITORY }}
+          ENGINE_VERSION: ${{ vars.COUNTERGREEN_VERSION }}
+        run: |
+          [[ "$ENGINE_REPOSITORY" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]
+          [[ "$ENGINE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]
+
+      - name: Download & SHA-256 verify precompiled Countergreen Free release
+        env:
+          ENGINE_REPOSITORY: ${{ vars.COUNTERGREEN_REPOSITORY }}
+          ENGINE_VERSION: ${{ vars.COUNTERGREEN_VERSION }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap python3-pytest
+          mkdir -p "$GITHUB_WORKSPACE/engine" "$GITHUB_WORKSPACE/engine/.build/tmp"
+          archive="cg-free-v${ENGINE_VERSION}-linux-x86_64.tar.gz"
+          base_url="https://github.com/${ENGINE_REPOSITORY}/releases/download/v${ENGINE_VERSION}"
+          curl -fsSL -o "$GITHUB_WORKSPACE/SHA256SUMS" "${base_url}/SHA256SUMS"
+          curl -fsSL -o "$GITHUB_WORKSPACE/${archive}" "${base_url}/${archive}"
+          (cd "$GITHUB_WORKSPACE" && grep -F "  ${archive}" SHA256SUMS | sha256sum --strict -c -)
+          tar -xzf "$GITHUB_WORKSPACE/${archive}" -C "$GITHUB_WORKSPACE/engine"
+          test -x "$GITHUB_WORKSPACE/engine/bin/cg"
+
+      # Only needed on Ubuntu 24.04 runners where AppArmor restricts unprivileged user namespaces.
+      - name: Enable unprivileged user namespaces if restricted
+        run: |
+          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns &&
+                "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" == 1 ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Require a qualified hermetic runtime
+        working-directory: engine
+        shell: bash
+        run: |
+          export TMPDIR="$PWD/.build/tmp"
+          ./bin/cg doctor --json | jq -e '.edition == "Free" and .runtime.hermetic_qualified == true'
+
+      # Commit .countergreen/config.toml with version = 1, [replay] repeats
+      # and allow_candidate_paths, and a single .countergreen/runners profile.
+      # Commit reviewed candidate.diff and oracle-quote.txt under .countergreen/shadow.
+      # Include variant.diff only for a gap witness. Adapt dependencies for other runners.
+      - name: Replay one reviewed witness
+        id: replay
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ inputs.base_ref }}
+          ORACLE_PATH: ${{ inputs.oracle_path }}
+          CANDIDATE_CMD: ${{ inputs.candidate_cmd }}
+        run: |
+          pilot="$GITHUB_WORKSPACE/pilot"
+          engine="$GITHUB_WORKSPACE/engine"
+          proof="$engine/.build/shadow"
+          mkdir -p "$proof"
+          export TMPDIR="$engine/.build/tmp"
+          head="$(git -C "$pilot" rev-parse --verify 'HEAD^{commit}')"
+          base="$(git -C "$pilot" rev-parse --verify --end-of-options "${BASE_REF}^{commit}")"
+          git -C "$pilot" show "$base:$ORACLE_PATH" > "$proof/blob"
+          variant_args=()
+          if [[ -f "$pilot/.countergreen/shadow/variant.diff" ]]; then
+            variant_args=(--variant-patch "$pilot/.countergreen/shadow/variant.diff")
+          fi
+          "$engine/bin/cg" replay \
+            --repo-root "$pilot" --base-ref "$base" --head-ref "$head" --sandbox-profile hermetic \
+            --config "$pilot/.countergreen/config.toml" --strict-receipt \
+            "${variant_args[@]}" \
+            --candidate-patch "$pilot/.countergreen/shadow/candidate.diff" \
+            --candidate-cmd "$CANDIDATE_CMD" \
+            --expected-source-kind spec --expected-source-ref "$base:$ORACLE_PATH" \
+            --expected-source-quote "$(cat "$pilot/.countergreen/shadow/oracle-quote.txt")" \
+            --expected-source-blob-rev "$base" --expected-source-blob-path "$ORACLE_PATH" \
+            --out "$proof/record.json" --receipt-out "$proof/receipt.json"
+
+      - name: Verify with native V CLI and independent MIT verifier
+        if: ${{ always() && steps.replay.outcome != 'skipped' }}
+        id: independent
+        continue-on-error: true
+        working-directory: engine
+        run: |
+          ./bin/cg verify --record .build/shadow/record.json \
+            --receipt .build/shadow/receipt.json --blob .build/shadow/blob --json > .build/shadow/cli.json
+          python3 -B verifier/cg_verify.py --record .build/shadow/record.json \
+            --receipt .build/shadow/receipt.json --blob .build/shadow/blob \
+            --compare-cli .build/shadow/cli.json --json
+
+      - name: Write the Markdown review card
+        if: ${{ always() }}
+        continue-on-error: true
+        env:
+          REPLAY_OUTCOME: ${{ steps.replay.outcome }}
+          VERIFIER_OUTCOME: ${{ steps.independent.outcome }}
+        run: |
+          cd "$GITHUB_WORKSPACE/engine" || {
+            echo 'Countergreen shadow review did not start.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          printf 'Shadow replay: %s · V↔MIT verifier parity: %s\n\n' \
+            "$REPLAY_OUTCOME" "$VERIFIER_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$VERIFIER_OUTCOME" == "success" && -x ./bin/cg ]]; then
+            ./bin/cg verify --as md --record .build/shadow/record.json \
+              --receipt .build/shadow/receipt.json --blob .build/shadow/blob >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Review card withheld: dual V↔MIT verification did not pass.' >> "$GITHUB_STEP_SUMMARY"
+          fi

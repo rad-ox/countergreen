@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%" role="img" aria-label="COUNTERGREEN — Counterfactual PR Review">
+  <title>COUNTERGREEN — Counterfactual PR Review</title>
+  <defs>
+    <!-- Observatory Deck background -->
+    <radialGradient id="cgBoardBg" cx="50%" cy="46%" r="72%">
+      <stop offset="0%" stop-color="#1E2428" />
+      <stop offset="62%" stop-color="#181B1F" />
+      <stop offset="100%" stop-color="#111417" />
+    </radialGradient>
+
+    <!-- Dot-matrix observatory field -->
+    <pattern id="cgDots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.15" fill="#8D9B9B" fill-opacity="0.26" />
+    </pattern>
+
+    <radialGradient id="cgDotsMaskGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1" />
+      <stop offset="72%" stop-color="#FFFFFF" stop-opacity="0.85" />
+      <stop offset="94%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+    <mask id="cgDotsMask">
+      <rect width="512" height="512" fill="url(#cgDotsMaskGrad)" />
+    </mask>
+
+    <!-- Dual observatory glows: emerald left + crimson-amber right -->
+    <radialGradient id="cgEmeraldGlow" cx="38%" cy="50%" r="45%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.22" />
+      <stop offset="60%" stop-color="#34D399" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="cgWitnessGlow" cx="62%" cy="54%" r="44%">
+      <stop offset="0%" stop-color="#FB7185" stop-opacity="0.22" />
+      <stop offset="55%" stop-color="#F59E0B" stop-opacity="0.07" />
+      <stop offset="100%" stop-color="#FB7185" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Frame gradient: Emerald (green CI) -> Amber -> Crimson (counterfactual witness) -->
+    <linearGradient id="cgFrame" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.88" />
+      <stop offset="52%" stop-color="#F59E0B" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#FB7185" stop-opacity="0.88" />
+    </linearGradient>
+
+    <linearGradient id="cgSplitBeam" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#FB7185" />
+    </linearGradient>
+
+    <filter id="cgBloom" x="-200%" y="-200%" width="500%" height="500%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- 1. Outer Squircle (Observatory Deck) -->
+  <rect x="20" y="20" width="472" height="472" rx="96" fill="url(#cgBoardBg)" stroke="url(#cgFrame)" stroke-width="2.5" />
+  <rect x="38" y="38" width="436" height="436" rx="80" fill="none" stroke="#383B3D" stroke-width="1" />
+
+  <!-- 2. Dot-Matrix Field & Dual Glow -->
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="url(#cgDots)" mask="url(#cgDotsMask)" />
+  <circle cx="232" cy="256" r="185" fill="url(#cgEmeraldGlow)" />
+  <circle cx="288" cy="264" r="180" fill="url(#cgWitnessGlow)">
+    <animate attributeName="r" values="170;194;170" dur="4.0s" repeatCount="indefinite" />
+  </circle>
+
+  <!-- 3. Cartographic Axes & Crosshairs -->
+  <g stroke="#9A9891" stroke-width="1.2" stroke-dasharray="3 11" opacity="0.28">
+    <line x1="46" y1="256" x2="466" y2="256" />
+    <line x1="256" y1="46" x2="256" y2="466" />
+  </g>
+  <g stroke="#7A948B" stroke-width="1.2" opacity="0.50" stroke-linecap="round">
+    <path d="M 112 152 V 164 M 106 158 H 118" />
+    <path d="M 400 152 V 164 M 394 158 H 406" />
+    <path d="M 112 348 V 360 M 106 354 H 118" />
+    <path d="M 400 348 V 360 M 394 354 H 406" />
+    <path d="M 256 72 V 86 M 242 72 H 270" />
+    <path d="M 256 426 V 440 M 242 440 H 270" />
+  </g>
+
+  <!-- 4. Counterfactual Prism Signal Split -->
+  <!-- Incoming Green CI Beam (Left -> Prism) -->
+  <path d="M 66 256 C 110 256, 134 256, 184 256" fill="none" stroke="#34D399" stroke-width="3.2" opacity="0.88" stroke-linecap="round" />
+  <path d="M 66 256 C 110 256, 134 256, 184 256" fill="none" stroke="#86EFAC" stroke-width="3.6" stroke-dasharray="10 34" opacity="0.95" stroke-linecap="round">
+    <animate attributeName="stroke-dashoffset" from="132" to="0" dur="2.6s" repeatCount="indefinite" />
+  </path>
+
+  <!-- Upper Outgoing Beam: Unperturbed False-Green Suite (faint dashed emerald) -->
+  <path d="M 326 232 C 362 214, 396 196, 444 196" fill="none" stroke="#34D399" stroke-width="2.2" stroke-dasharray="6 7" opacity="0.52" stroke-linecap="round" />
+  <circle cx="444" cy="196" r="5" fill="none" stroke="#34D399" stroke-width="2" opacity="0.72" />
+
+  <!-- Lower Outgoing Beam: Refracted Counterfactual Witness (bright Amber -> Crimson) -->
+  <path d="M 326 278 C 364 298, 396 318, 444 318" fill="none" stroke="url(#cgSplitBeam)" stroke-width="3.2" opacity="0.95" stroke-linecap="round" />
+  <path d="M 326 278 C 364 298, 396 318, 444 318" fill="none" stroke="#FDA4AF" stroke-width="3.6" stroke-dasharray="10 36" opacity="0.98" stroke-linecap="round">
+    <animate attributeName="stroke-dashoffset" from="138" to="0" dur="2.6s" repeatCount="indefinite" />
+  </path>
+
+  <!-- Traveling Signal Particles -->
+  <circle r="4.2" fill="#86EFAC">
+    <animateMotion dur="2.6s" repeatCount="indefinite" path="M 66 256 L 184 256" />
+    <animate attributeName="opacity" values="0.2;1;1;0.2" keyTimes="0;0.15;0.85;1" dur="2.6s" repeatCount="indefinite" />
+  </circle>
+  <circle r="4.6" fill="#FB7185">
+    <animateMotion dur="2.6s" repeatCount="indefinite" path="M 326 278 C 364 298, 396 318, 444 318" />
+    <animate attributeName="opacity" values="0.2;1;1;0.2" keyTimes="0;0.15;0.85;1" dur="2.6s" repeatCount="indefinite" />
+  </circle>
+
+  <!-- Terminal Nodes -->
+  <circle cx="66" cy="256" r="6.5" fill="#34D399" />
+  <circle cx="444" cy="318" r="7" fill="#FB7185" />
+  <circle cx="444" cy="318" r="12" fill="none" stroke="#FB7185" stroke-width="1.3" opacity="0.55" />
+
+  <!-- 5. Orbital V <-> MIT Verification Ring -->
+  <g>
+    <animateTransform attributeName="transform" type="rotate" from="0 256 256" to="360 256 256" dur="30s" repeatCount="indefinite" />
+    <circle cx="256" cy="256" r="160" fill="none" stroke="#7A877E" stroke-width="1.4" stroke-dasharray="4 18" opacity="0.55" />
+    <circle cx="256" cy="96" r="5" fill="#34D399" />
+    <circle cx="256" cy="416" r="5" fill="#FB7185" />
+  </g>
+  <circle cx="256" cy="256" r="120" fill="none" stroke="#34D399" stroke-width="1.4" opacity="0.38" />
+  <circle cx="256" cy="256" r="100" fill="none" stroke="#F59E0B" stroke-width="1.4" opacity="0.45" />
+
+  <!-- 6. Central Counterfactual Prism (Equilateral Refracting Triangle + Inner Crystal) -->
+  <!-- Outer Prism Triangle pointing right -->
+  <polygon points="184,166 346,256 184,346" fill="#172022" stroke="url(#cgFrame)" stroke-width="3.4" stroke-linejoin="round" />
+  <!-- Inner Refracting Prism -->
+  <polygon points="208,198 308,256 208,314" fill="#112426" stroke="#58DCC3" stroke-width="2.4" stroke-linejoin="round" />
+  <!-- Internal Refraction Rays inside Prism -->
+  <line x1="184" y1="256" x2="254" y2="256" stroke="#34D399" stroke-width="2.2" opacity="0.85" />
+  <line x1="254" y1="256" x2="326" y2="232" stroke="#34D399" stroke-width="1.6" stroke-dasharray="4 4" opacity="0.6" />
+  <line x1="254" y1="256" x2="326" y2="278" stroke="#FB7185" stroke-width="2.6" opacity="0.92" />
+
+  <!-- 7. Pinned BASE Oracle Core Node -->
+  <circle cx="254" cy="256" r="13.5" fill="#70F6D9" filter="url(#cgBloom)">
+    <animate attributeName="r" values="12;15;12" dur="3.0s" repeatCount="indefinite" />
+    <animate attributeName="opacity" values="0.86;1;0.86" dur="3.0s" repeatCount="indefinite" />
+  </circle>
+  <circle cx="254" cy="256" r="5" fill="#133D38" />
+</svg>

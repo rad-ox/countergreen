@@ -1,0 +1,64 @@
+name: Public Open Surface CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-open-surface:
+    name: Verify MIT Verifier, Skill, Installer & False-Green Demo
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: countergreen
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          path: countergreen
+
+      - name: Run independent MIT verifier self-tests
+        run: python3 -B verifier/cg_verify.py --self-test
+
+      - name: Validate skill package, schemas, links & stdlib discipline
+        run: python3 -B scripts/validate_skill.py --json
+
+      - name: Check installer syntax and dry-run
+        run: |
+          sh -n install.sh
+          sh install.sh --dry-run
+
+      - name: Validate Observatory SVG assets
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          for name in ("banner.svg", "logo.svg", "workflow.svg"):
+              root = ET.fromstring((Path("assets") / name).read_text(encoding="utf-8"))
+              assert root.tag.endswith("svg"), name
+          print("All 3 SVG assets parsed cleanly.")
+          PY
+
+      - name: Install precompiled Free release & run live false-green demo
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns &&
+                "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" == 1 ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          ver="$(tr -d ' \t\r\n' < VERSION)"
+          if curl -fsI "https://github.com/rad-ox/countergreen/releases/download/v${ver}/SHA256SUMS" >/dev/null 2>&1; then
+            sh install.sh --prefix "$RUNNER_TEMP/cg-install" --no-skill
+            "$RUNNER_TEMP/cg-install/bin/cg" doctor --json
+            "$RUNNER_TEMP/cg-install/bin/cg" verify examples/gap-witness.example.json --json
+            python3 -B scripts/cg_demo.py --cg-bin "$RUNNER_TEMP/cg-install/bin/cg" --sandbox-profile hermetic
+          else
+            echo "Release v${ver} not published yet; skipping live binary demo."
+          fi

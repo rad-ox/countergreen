@@ -1,0 +1,6 @@
+# Install pytest in the sandbox-visible Python before replay.
+name = "pytest-hermetic"
+argv = ["python3", "-m", "pytest", "-q"]
+adapter = "pytest_junit"
+timeout_ms = 60000
+env_defaults = { TERM = "dumb", COLUMNS = "80", LC_ALL = "C.UTF-8", PYTHONDONTWRITEBYTECODE = "1" }

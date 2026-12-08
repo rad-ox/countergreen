@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="100%" height="100%" role="img" aria-label="COUNTERGREEN 4-Stage Counterfactual Review Pipeline: Orient, Falsify, Replay, Verify">
+  <title>COUNTERGREEN 4-Stage Counterfactual Review Pipeline</title>
+  <defs>
+    <pattern id="cgWfDots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="11" cy="11" r="0.85" fill="#8D9B9B" fill-opacity="0.22" />
+    </pattern>
+
+    <radialGradient id="cgWfMintGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#58DCC3" stop-opacity="0.16" />
+      <stop offset="70%" stop-color="#58DCC3" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#58DCC3" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="cgWfCrimsonGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FB7185" stop-opacity="0.16" />
+      <stop offset="70%" stop-color="#F59E0B" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#FB7185" stop-opacity="0" />
+    </radialGradient>
+
+    <style>
+      .sans { font-family: 'Archivo', 'Ubuntu Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Ubuntu Sans Mono', 'SFMono-Regular', Consolas, monospace; font-variant-numeric: tabular-nums; }
+    </style>
+  </defs>
+
+  <!-- ==================== 0. OBSERVATORY DECK BACKGROUND ==================== -->
+  <rect width="1200" height="340" rx="10" fill="#181B1F" />
+  <rect x="0.75" y="0.75" width="1198.5" height="338.5" rx="9.5" fill="none" stroke="#2E3237" stroke-width="1.5" />
+
+  <!-- ==================== 1. TOPLINE CARTOGRAPHIC HEADER ==================== -->
+  <g class="mono" font-size="11" font-weight="600" letter-spacing="1.1">
+    <rect x="32" y="19" width="7" height="7" rx="1.5" fill="#34D399" />
+    <text x="48" y="26.5" fill="#34D399">I V  ·  COUNTERFACTUAL REVIEW PIPELINE</text>
+    <text x="1168" y="26.5" text-anchor="end" fill="#9A9891" letter-spacing="0.9">ORIENT → FALSIFY → REPLAY → VERIFY</text>
+  </g>
+
+  <!-- Horizon scale -->
+  <g stroke="#6F6A63" stroke-width="1" opacity="0.55">
+    <line x1="390" y1="21" x2="810" y2="21" />
+    <line x1="390" y1="25" x2="810" y2="25" stroke-opacity="0.5" />
+    <path d="M 480 18 V 24 M 540 18 V 24 M 660 18 V 24 M 720 18 V 24" />
+    <polygon points="596,17.5 605,22 596,26.5" fill="#181B1F" stroke="#F59E0B" stroke-width="1.2" />
+  </g>
+
+  <line x1="24" y1="42" x2="1176" y2="42" stroke="#383B3D" stroke-width="1" />
+
+  <!-- ==================== 2. 4-COLUMN GRID & SIGNAL BUS ==================== -->
+  <rect x="24" y="43" width="1152" height="249" fill="url(#cgWfDots)" />
+  <g stroke="#383B3D" stroke-width="1">
+    <line x1="312" y1="42" x2="312" y2="292" />
+    <line x1="600" y1="42" x2="600" y2="292" />
+    <line x1="888" y1="42" x2="888" y2="292" />
+  </g>
+
+  <circle cx="744" cy="144" r="68" fill="url(#cgWfCrimsonGlow)">
+    <animate attributeName="r" values="62;76;62" dur="3.8s" repeatCount="indefinite" />
+  </circle>
+  <circle cx="1032" cy="144" r="76" fill="url(#cgWfMintGlow)">
+    <animate attributeName="r" values="68;86;68" dur="3.6s" repeatCount="indefinite" />
+  </circle>
+
+  <!-- Signal Axes -->
+  <line x1="36" y1="144" x2="1164" y2="144" stroke="#9A9891" stroke-width="1" stroke-dasharray="2 9" opacity="0.22" />
+  <line x1="72" y1="118" x2="1128" y2="118" stroke="#9FB5AD" stroke-width="0.7" stroke-dasharray="2 8" opacity="0.18" />
+  <line x1="72" y1="170" x2="1128" y2="170" stroke="#9FB5AD" stroke-width="0.7" stroke-dasharray="2 8" opacity="0.18" />
+
+  <!-- Segment 1->2 (Emerald Orient Wave) -->
+  <path d="M 64 144 H 168 C 236 144, 268 122, 312 132 S 392 154, 434 144"
+        fill="none" stroke="#34D399" stroke-width="1.6" opacity="0.80" stroke-linecap="round" />
+  <path d="M 168 144 C 236 144, 268 122, 312 132 S 392 154, 434 144"
+        fill="none" stroke="#86EFAC" stroke-width="2.4" stroke-dasharray="8 38" opacity="0.94" stroke-linecap="round">
+    <animate attributeName="stroke-dashoffset" from="184" to="0" dur="2.8s" repeatCount="indefinite" />
+  </path>
+
+  <!-- Segment 2->3 (Amber -> Crimson Falsify Wave) -->
+  <path d="M 478 144 C 540 144, 568 122, 600 130 S 680 154, 722 144"
+        fill="none" stroke="#F59E0B" stroke-width="1.6" opacity="0.80" stroke-linecap="round" />
+  <path d="M 478 144 C 540 144, 568 122, 600 130 S 680 154, 722 144"
+        fill="none" stroke="#FB7185" stroke-width="2.4" stroke-dasharray="8 38" opacity="0.92" stroke-linecap="round">
+    <animate attributeName="stroke-dashoffset" from="184" to="0" dur="2.8s" repeatCount="indefinite" />
+  </path>
+
+  <!-- Segment 3->4 (Verdigris Mint Parity Wave) -->
+  <path d="M 768 144 C 828 144, 856 120, 888 130 S 968 154, 1008 144 M 1056 144 H 1140"
+        fill="none" stroke="#58DCC3" stroke-width="1.6" opacity="0.86" stroke-linecap="round" />
+  <path d="M 768 144 C 828 144, 856 120, 888 130 S 968 154, 1008 144"
+        fill="none" stroke="#74FFE4" stroke-width="2.4" stroke-dasharray="8 38" opacity="0.94" stroke-linecap="round">
+    <animate attributeName="stroke-dashoffset" from="184" to="0" dur="2.8s" repeatCount="indefinite" />
+  </path>
+
+  <!-- Traveling Signal Particles -->
+  <circle r="3.2" fill="#86EFAC">
+    <animateMotion dur="2.8s" repeatCount="indefinite" path="M 168 144 C 236 144, 268 122, 312 132 S 392 154, 434 144" />
+    <animate attributeName="opacity" values="0.2;1;1;0.2" keyTimes="0;0.15;0.85;1" dur="2.8s" repeatCount="indefinite" />
+  </circle>
+  <circle r="3.2" fill="#FB7185">
+    <animateMotion dur="2.8s" repeatCount="indefinite" path="M 478 144 C 540 144, 568 122, 600 130 S 680 154, 722 144" />
+    <animate attributeName="opacity" values="0.2;1;1;0.2" keyTimes="0;0.15;0.85;1" dur="2.8s" repeatCount="indefinite" />
+  </circle>
+  <circle r="3.2" fill="#74FFE4">
+    <animateMotion dur="2.8s" repeatCount="indefinite" path="M 768 144 C 828 144, 856 120, 888 130 S 968 154, 1008 144" />
+    <animate attributeName="opacity" values="0.2;1;1;0.2" keyTimes="0;0.15;0.85;1" dur="2.8s" repeatCount="indefinite" />
+  </circle>
+
+  <!-- Crosshair markers -->
+  <g stroke="#7A948B" stroke-width="0.9" opacity="0.55">
+    <path d="M 312 126 V 138 M 306 132 H 318" />
+    <path d="M 600 124 V 136 M 594 130 H 606" />
+    <path d="M 888 124 V 136 M 882 130 H 894" />
+  </g>
+
+  <!-- ==================== STAGE 01: ORIENT ONCE ==================== -->
+  <g>
+    <text x="44" y="76" class="sans" font-size="28" font-weight="500" fill="#34D399" fill-opacity="0.54" letter-spacing="-1">01</text>
+    <text x="86" y="66" class="mono" font-size="10.5" font-weight="600" fill="#34D399" letter-spacing="0.9">TURN 1 · ORIENT</text>
+    <text x="86" y="84" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">Intake &amp; Baseline</text>
+
+    <circle cx="168" cy="144" r="18" fill="#181B1F" stroke="#2A7A5E" stroke-width="1.2" />
+    <circle cx="168" cy="144" r="11" fill="#11241E" stroke="#34D399" stroke-width="1.4" />
+    <circle cx="168" cy="144" r="4" fill="#34D399" />
+
+    <rect x="42" y="184" width="252" height="92" rx="6" fill="#202328" stroke="#383B3D" stroke-width="1" />
+    <text x="56" y="205" class="mono" font-size="11.5" font-weight="600" fill="#EEECE6">BASE spans + callee_consumers</text>
+    <text x="56" y="224" class="sans" font-size="12.5" fill="#B6B2A8">&lt;= 3 KiB brief + diff + HEAD suite</text>
+    <rect x="56" y="238" width="224" height="24" rx="4" fill="#181B1F" stroke="#224E3E" stroke-width="1" />
+    <text x="66" y="254" class="mono" font-size="11" fill="#34D399">$ cg intake --as md</text>
+  </g>
+
+  <!-- ==================== STAGE 02: FALSIFY HEAD-FIRST ==================== -->
+  <g>
+    <text x="332" y="76" class="sans" font-size="28" font-weight="500" fill="#F59E0B" fill-opacity="0.56" letter-spacing="-1">02</text>
+    <text x="374" y="66" class="mono" font-size="10.5" font-weight="600" fill="#F59E0B" letter-spacing="0.9">STAGE 02 · FALSIFY</text>
+    <text x="374" y="84" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">HEAD-First Hypothesis</text>
+
+    <circle cx="456" cy="144" r="22" fill="none" stroke="#9A681C" stroke-width="0.9" opacity="0.55" />
+    <polygon points="442,126 474,144 442,162" fill="#231D14" stroke="#F59E0B" stroke-width="1.6" stroke-linejoin="round" />
+    <circle cx="454" cy="144" r="3.5" fill="#F59E0B" />
+
+    <rect x="330" y="184" width="252" height="92" rx="6" fill="#202328" stroke="#5C4728" stroke-width="1" />
+    <text x="344" y="205" class="mono" font-size="11.5" font-weight="600" fill="#F59E0B">defect &gt; policy &gt; gap</text>
+    <text x="344" y="224" class="sans" font-size="12.5" fill="#B6B2A8">R1/R2/R3 · siblings before any exit</text>
+    <rect x="344" y="238" width="224" height="24" rx="4" fill="#181B1F" stroke="#5C4728" stroke-width="1" />
+    <text x="354" y="254" class="mono" font-size="11" fill="#F59E0B">clean PR → 2-turn completed</text>
+  </g>
+
+  <!-- ==================== STAGE 03: HERMETIC REPLAY ==================== -->
+  <g>
+    <text x="620" y="76" class="sans" font-size="28" font-weight="500" fill="#FB7185" fill-opacity="0.60" letter-spacing="-1">03</text>
+    <text x="662" y="66" class="mono" font-size="10.5" font-weight="600" fill="#FB7185" letter-spacing="0.9">TURN 3 · REPLAY</text>
+    <text x="662" y="84" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">Isolated Witness Replay</text>
+
+    <circle cx="744" cy="144" r="18" fill="#181B1F" stroke="#9F3B4D" stroke-width="1.2" />
+    <circle cx="744" cy="144" r="11" fill="#28151A" stroke="#FB7185" stroke-width="1.4" />
+    <circle cx="744" cy="144" r="4" fill="#FB7185" />
+
+    <rect x="618" y="184" width="252" height="92" rx="6" fill="#202328" stroke="#5C2B36" stroke-width="1" />
+    <text x="632" y="205" class="mono" font-size="11.5" font-weight="600" fill="#EEECE6">bwrap --unshare-net · -count=1</text>
+    <text x="632" y="224" class="sans" font-size="12.5" fill="#B6B2A8">Pinned <tspan class="mono" font-size="11.5" fill="#FB7185">--oracle</tspan> + trapped cleanup</text>
+    <rect x="632" y="238" width="224" height="24" rx="4" fill="#181B1F" stroke="#5C2B36" stroke-width="1" />
+    <text x="642" y="254" class="mono" font-size="11" fill="#FB7185">$ review_replay.py --oracle ...</text>
+  </g>
+
+  <!-- ==================== STAGE 04: DUAL VERIFY ==================== -->
+  <g>
+    <text x="908" y="76" class="sans" font-size="28" font-weight="500" fill="#58DCC3" fill-opacity="0.54" letter-spacing="-1">04</text>
+    <text x="950" y="66" class="mono" font-size="10.5" font-weight="600" fill="#58DCC3" letter-spacing="0.9">TURN 4 · VERIFY</text>
+    <text x="950" y="84" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">V ↔ MIT Parity Card</text>
+
+    <circle cx="1032" cy="144" r="28" fill="none" stroke="#67978C" stroke-width="0.9" stroke-dasharray="2 8" opacity="0.65">
+      <animateTransform attributeName="transform" type="rotate" from="0 1032 144" to="360 1032 144" dur="24s" repeatCount="indefinite" />
+    </circle>
+    <rect x="1015" y="127" width="34" height="34" transform="rotate(45 1032 144)" fill="#192220" stroke="#34D399" stroke-width="1.4" />
+    <rect x="1021" y="133" width="22" height="22" transform="rotate(45 1032 144)" fill="#102926" stroke="#58DCC3" stroke-width="1.6" />
+    <circle cx="1032" cy="144" r="4.5" fill="#70F6D9">
+      <animate attributeName="r" values="4.0;5.8;4.0" dur="3.0s" repeatCount="indefinite" />
+    </circle>
+    <circle cx="1032" cy="144" r="1.6" fill="#1C584E" />
+
+    <rect x="906" y="184" width="252" height="92" rx="6" fill="#192422" stroke="#2A7166" stroke-width="1.2" />
+    <text x="920" y="205" class="mono" font-size="11.5" font-weight="600" fill="#58DCC3">● V == MIT · CARD RENDERED</text>
+    <text x="920" y="224" class="sans" font-size="12.5" fill="#B6B2A8">Human owner decides; zero repo edits</text>
+    <rect x="920" y="238" width="224" height="24" rx="4" fill="#102926" stroke="#58DCC3" stroke-width="1" />
+    <text x="930" y="254" class="mono" font-size="11" font-weight="600" fill="#70F6D9">owner_decision: null</text>
+  </g>
+
+  <!-- ==================== 3. FOOTER GUARDRAIL BAR ==================== -->
+  <line x1="24" y1="292" x2="1176" y2="292" stroke="#383B3D" stroke-width="1" />
+  <g class="mono" font-size="11.5">
+    <text x="32" y="318" fill="#FB7185" font-weight="600">× COUNTERGREEN GUARD <tspan fill="#9A9891" font-weight="400">/ REJECTS MODIFIED ORACLE · UNSTRUCTURED DEFECT · INVENTORY DROP · REPORT OVER LIMIT</tspan></text>
+    <text x="1168" y="318" text-anchor="end" fill="#58DCC3" font-weight="600">● V == MIT <tspan fill="#9A9891" font-weight="400">/ record/1 + receipt/1</tspan></text>
+  </g>
+</svg>
