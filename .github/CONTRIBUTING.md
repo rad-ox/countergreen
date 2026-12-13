@@ -14,7 +14,7 @@ COUNTERGREEN is distributed under a dual-surface license model (see [`LICENSE`](
 When submitting a pull request to the Open Integration & Verification Surface:
 
 1. **Zero External Runtime Dependencies in Python:** `verifier/cg_verify.py` and `scripts/*.py` must remain pure Python 3.11+ standard library.
-2. **Frozen v1 Evidence Contracts:** Preserve `countergreen.record/1`, `countergreen.receipt/1`, `schemas/*.json`, and `owner_decision: null`. Never auto-approve, auto-merge, or mutate target checkouts.
+2. **Evidence Contracts:** Preserve `countergreen.record/1`, `countergreen.receipt/2`, `schemas/*.json`, and `owner_decision: null`. Never auto-approve, auto-merge, or mutate target checkouts.
 3. **V ↔ MIT Parity:** Any change to `verifier/cg_verify.py` or `scripts/review_replay.py` must preserve exact JSON and exit-code parity with `cg verify --json` (`--compare-cli`).
 4. **Skill Token & Packaging Discipline:** Keep `SKILL.md` at or below 5,600 characters (about 1,400 tokens at four characters per token), and run `python3 -B scripts/validate_skill.py --json` with zero errors and no absolute local paths.
 

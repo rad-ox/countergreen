@@ -2,45 +2,60 @@
 
 ## v0.2.4 (2026-12-13)
 
-- **Hardened V ↔ MIT verification & pair coherence (`receipt/1`):** Unified V
-  receipt verification under `cg/policy/receipt.v` and aligned `verifier/cg_verify.py`
-  to enforce exact multiset inventory equality on `suite_on_variant` and
-  `candidate_on_variant`, non-empty `test_ids` for structured adapters, strict
-  phase attempt count arithmetic, `combined_on_head`/`combined_on_variant`
-  inventories, positive `completion_state`/`replay_status`/`cleanup_verified`
-  invariants, and cross-document `record/1 ↔ receipt` coherence. Expanded
-  `evals/verdict_diff_fuzz.py` and `evals/test_v_parity.py`.
-- **Opt-in `countergreen.receipt/2` (`rules_version: "2"`, `--receipt-version 2`):**
-  Adds `schemas/countergreen-receipt-v2.schema.json` (default remains `1` for
-  zero consumer drift) with separated `executed_test_ids` / `skipped_test_ids` /
-  `failed_test_ids` / `attempt_inventories_stable`, property-aware BASE/HEAD
-  attribution (`attribution_evidence.base_matches_property` preserves a valid
-  HEAD `defect_witness` with `attribution: "unknown"` when BASE fails on a
-  different check or property), and unified UTF-8 byte-length quotes (supporting
-  short multibyte quotes such as 4-char/12-byte CJK). Under `receipt/1`,
-  multibyte quotes failing `record/1`'s legacy 8-character rule now fail closed
-  (`legacy_quote_incompatible`) instead of emitting contradictory pairs.
-- **Unified V ↔ MIT Markdown Review Card & `oracle_match`:** Both `cg verify --as md`
-  and `verifier/cg_verify.py --as md` now render the exact same byte-for-byte
-  deterministic Markdown card including `reason`, per-phase `failure_signature`,
-  `Oracle quote`, `requested_line` / `requested_line_matched` (with accurate
-  line mapping under `normalized_ws`), and deterministic BASE/HEAD attribution
-  notes.
-- **Field-tested `cg intake`, adapter, and cache fixes:** Excluded graphic/binary
-  assets (`.svg`, `.png`, etc.) from production hunk frames, excluded language
-  keywords (`import`, `package`, `struct`, ...) from `callee_consumers`, excluded
-  housekeeping files (`CHANGELOG.md`, `LICENSE`, etc.) from BASE oracle spans,
-  propagated adapter `ERROR` diagnostics into `failure_signature`, and included
-  `expect_failure` in the phase replay cache key (`attempt-evidence-v5`).
-- **S4 Shadow Pilot protocol & runner updates:** Amended
-  `docs/pilot/S4-PILOT-PROTOCOL.md` in place and added optional `--dispositions`
-  reporting to `evals/s4_shadow_pilot.py` with 95% Wilson confidence intervals,
-  split human attention medians (all PRs vs offered PRs), deduplicated confirmed
-  defects by attribution, and separate completeness/parity/dual-acceptance counts.
-- **Documentation & tooling:** Updated `references/drift-handoff.md` (`export_evidence.py`),
-  added optional R3 positive-control guidance in `references/methods-and-epistemics.md`,
-  documented recommended frontier model tier in `README.md`, and migrated
-  `vlint.toml` to v2.
+- **100% read-only target & independent CoW attempts (S1):** Replaced
+  `git worktree add/lock/prune` on the target `.git/` with external object
+  materialization (`read-tree` + `checkout-index` using an external index),
+  immutable lower trees + fresh CoW/reflink (`FICLONE` / `copy_file_range`)
+  upper + scratch per individual repeat attempt, and dependency-directory
+  skipping on `--from-working-tree`. Verified against truly read-only target
+  checkouts + `.git/` with 0 LSan leaks under V `-gc none`.
+- **Unified `countergreen.witness/2` contract (S2):** Replaced the
+  `record/1 + receipt/2` replay dualism with a single closed, self-contained
+  `schemas/countergreen-witness.schema.json` (`subject`, `policy.effective` +
+  `policy_sha256`, `oracle` with `selected_span`/`source_relation`,
+  `phases[].attempts[]` raw observations, derived `conclusion` with closed
+  `reason_code`, and `--dir` CAS `attachments[]`). Removed duplicate typed
+  receipt validators and `legacy_multibyte_divergence`, keeping `record/1`
+  isolated for `stryker_triage` / `budget_plan` and legacy read-only checks.
+- **Total `V ↔ MIT` derivation & epistemic fixes (S3):** Single total derivator
+  (positives and non-positives) in `cg/classify/classify.v` and
+  `verifier/cg_verify.py`, inverted automaton (`candidate_on_head` before
+  `suite_on_variant`), decoupled BASE/HEAD attribution (`base_relation` preserves
+  valid HEAD defects on local BASE errors or `different_check_or_signature`),
+  positive controls (`--control-test-id`) gating `EXCEPTION_FAIL`, real
+  multisets in adapters/combined runs, and identical JSON parsing limits
+  (lone UTF-16 surrogates, depth 64).
+- **3-level cache, batch intake & per-attempt arena (S4-tech):** Materials CAS
+  (`materials/<tree_sha>`), observation caching extended to all phases including
+  `--mount-ro` (with streaming SHA-256 mount digests and explicit
+  `cached_observation: true`), `git cat-file --batch` + batched `git grep` in
+  `cg/intake` (`< 0.5 s` on medium repos), per-attempt arena in `cg/runner/phase.v`,
+  and parallel `V || MIT` verification in `scripts/review_replay.py`.
+- **`evidence/1` projection `countergreen.replay@2` (S5-compat):** Defined
+  `schemas/evidence/1/countergreen.replay@2.schema.json` (single native role
+  `witness`, 7-key closed `result`, univocal canonical manifest `context.execution`,
+  `@1` frozen for legacy) synced across `scripts/export_evidence.py`, `assertide`,
+  and `drift` with zero `.drift/` runtime dependency.
+- **Review Card `/2` (L0/L1/L2) & L0-first demo (U1):** Added MIT presenter
+  `scripts/review_card.py` (15-second L0 punchline, positive control visible,
+  BASE blob exception hunt, `<details>` L1/L2, light 2-column `owner_question`,
+  1-line `no_offer` receipt, automatic refusal when `V != MIT`) and updated
+  `scripts/cg_demo.py` to L0-first without silent `local_trusted` fallback.
+- **Honest `cg init` & AI Agent Contract (U2):** Added read-only `cg init`
+  (`--write`, named immutable `--profile starter` in `examples/profiles/starter.toml`),
+  BASE-commit `.countergreen/` policy loading with fail-closed `policy_modified_by_head`
+  abstention, closed structured JSON `next` + verbatim `card_l0` even on error,
+  and updated `SKILL.md` (fixed `$PATH` shadowing bug, added R2-sibling wedge,
+  verified with `validate_skill.py` and `tarebeam inspect`).
+- **S4 pilot unblock & decoupled CI prover (U3):** Aligned version `0.2.4` and
+  `COUNTERGREEN_VERSION`, switched complimentary Enterprise OSS Grant contact to
+  GitHub Issues (`rad-ox/countergreen/issues/new`), upgraded
+  `templates/workflows/countergreen-shadow.yml` to decoupled single-input JSON
+  `workflow_dispatch` (unblocking macOS), added timed `cg card` (`cmd/cg/cmd_card.v`
+  + `scripts/cg_card.py`), and amended `S4-PILOT-PROTOCOL.md`,
+  `S4-RECRUITMENT-KIT.md`, `dispositions.template.json`, and `evals/s4_shadow_pilot.py`
+  with separate `owner_question` denominator, 10-offer verdict floor, and
+  30-commit historical `cg intake` cohort pre-qualification.
 
 ## v0.2.3 (2026-12-12)
 

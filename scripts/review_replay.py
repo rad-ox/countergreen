@@ -2,6 +2,7 @@
 """Replay one authorized witness and retain only dual-verified review cards."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import difflib
 import hashlib
 import json
@@ -18,14 +19,161 @@ import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from scripts import review_card
 STREAM_DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 OPTIONS = (
     "test_cmd", "candidate_patch", "candidate_cmd", "variant_patch", "variant_summary",
     "candidate_summary", "adapter", "sandbox_profile", "expected_source_kind",
     "expected_source_ref", "expected_source_quote", "policy_question", "repeats", "timeout",
-    "expect_failure", "receipt_version", "config", "runner", "policy_sig", "trust_root",
-    "signer_identity", "cache_dir",
+    "expect_failure", "config", "runner", "policy_sig", "trust_root",
+    "signer_identity", "cache_dir", "profile",
 )
+
+
+class StructuredReplayError(ValueError):
+    def __init__(self, reason_code, message, next_action):
+        super().__init__(message)
+        self.reason_code = reason_code
+        self.next_action = next_action
+
+
+def classify_error_next(error):
+    if isinstance(error, StructuredReplayError):
+        return error.reason_code, error.next_action
+    msg = str(error)
+    if "verification failed" in msg or "matching successful results" in msg:
+        return "parity_verification_failed", {
+            "action": "abort_parity_mismatch",
+            "hint": "V and MIT verifiers disagreed or failed; do not present a card. Inspect witness.json.",
+        }
+    if "hermetic bwrap hides" in msg:
+        return "hermetic_mount_required", {
+            "action": "fix_sandbox_mounts",
+            "hint": "Pass --mount-ro HOST:GUEST for user-home runtimes or use the direct /usr binary path.",
+        }
+    if "outside the candidate checkout" in msg:
+        return "untrusted_candidate_policy", {
+            "action": "use_external_or_base_policy",
+            "hint": "Move policy outside the candidate checkout, commit it on BASE, or pass --profile starter.",
+        }
+    if "--oracle" in msg or "expected source" in msg or "quote" in msg:
+        return "invalid_oracle_input", {
+            "action": "fix_oracle",
+            "hint": "Run `cg intake --as md` and cite an unchanged BASE blob PATH:LINE (>= 8 UTF-8 bytes).",
+        }
+    return "replay_input_error", {
+        "action": "fix_replay_inputs",
+        "hint": msg,
+    }
+
+
+def load_base_policy_if_present(repo, base, head, stage_dir):
+    """Load .countergreen/ policy strictly from BASE commit; abstain if HEAD modifies .countergreen/."""
+    if not base:
+        return None
+    touched = git(repo, "diff", "--name-only", base, head, "--", ".countergreen").decode("utf-8", errors="replace").strip()
+    if touched:
+        raise StructuredReplayError(
+            "policy_modified_by_head",
+            f"PR HEAD modifies .countergreen/ ({touched.splitlines()[0]}); abstaining fail-closed "
+            "(symmetric with source_modified_by_head)",
+            {
+                "action": "abstain_policy_tamper",
+                "hint": "PR modified .countergreen/; do not auto-replay under changed policy. "
+                        "Ask owner to review policy diff first or pass an external --config.",
+                "touched_policy_paths": touched.splitlines(),
+            },
+        )
+    try:
+        kind = git(repo, "cat-file", "-t", f"{base}:.countergreen/policy.toml").strip()
+    except subprocess.CalledProcessError:
+        return None
+    if kind != b"blob":
+        return None
+    base_dir = stage_dir / "base-policy"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    pol = base_dir / "policy.toml"
+    pol.write_bytes(git(repo, "show", f"{base}:.countergreen/policy.toml"))
+    try:
+        listing = git(repo, "ls-tree", "--name-only", f"{base}:.countergreen/runners").decode("utf-8", errors="replace").splitlines()
+    except subprocess.CalledProcessError:
+        listing = []
+    if listing:
+        rdir = base_dir / "runners"
+        rdir.mkdir(parents=True, exist_ok=True)
+        for name in listing:
+            if name.endswith(".toml") and "/" not in name and name not in (".", ".."):
+                (rdir / name).write_bytes(git(repo, "show", f"{base}:.countergreen/runners/{name}"))
+    return pol
+
+
+def fetch_unchanged_oracle_candidates(cg, repo, base, head):
+    if not base:
+        return []
+    try:
+        res = subprocess.run(
+            [str(cg), "intake", "--repo-root", str(repo), "--base-ref", base, "--head-ref", head, "--json"],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if res.returncode != 0:
+            return []
+        doc = json.loads(res.stdout)
+        cands = []
+        for span in doc.get("source_spans") or []:
+            if isinstance(span, dict) and not span.get("modified_by_head") and span.get("path") and span.get("line"):
+                ref = f"{span['path']}:{span['line']}"
+                if ref not in cands:
+                    cands.append(ref)
+                if len(cands) >= 5:
+                    break
+        return cands
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
+def build_next_action(conc, oracle_meta, cg, repo, base, head):
+    sem = conc.get("semantic_status")
+    br = conc.get("base_relation")
+    rc = conc.get("reason_code")
+    if sem == "defect_witness":
+        if br == "different_check_or_signature":
+            return {
+                "action": "report_with_unknown_origin",
+                "hint": "Present card_l0 verbatim; note BASE failed on a different property while the HEAD defect stands.",
+            }
+        return {
+            "action": "present_card_l0",
+            "hint": "Present card_l0 verbatim to the owner; preserve owner_decision: null.",
+        }
+    if sem == "gap_witness":
+        return {
+            "action": "present_card_l0",
+            "hint": "Present card_l0 verbatim to the owner; note gap_witness does not prove a defect on HEAD.",
+        }
+    if sem == "unresolved_policy":
+        return {
+            "action": "present_owner_question",
+            "hint": "Present card_l0 verbatim so the owner can pick an option or ignore.",
+        }
+    if sem == "invalid_oracle" or rc in ("source_modified_by_head", "quote_not_verified"):
+        return {
+            "action": "fix_oracle",
+            "reason_code": rc,
+            "hint": "Cite an unchanged BASE blob PATH:LINE from unchanged_candidates, or ask an owner_question.",
+            "unchanged_candidates": fetch_unchanged_oracle_candidates(cg, repo, base, head),
+        }
+    if sem in ("variant_already_caught", "candidate_non_discriminating") or rc == "obligation_holds_on_head":
+        return {
+            "action": "next_obligation_or_no_offer",
+            "hint": "Obligation held on HEAD; move to the next obligation or emit the 1-line no_offer receipt.",
+        }
+    return {
+        "action": "inspect_error_tail",
+        "reason_code": rc,
+        "hint": "Inspect phases.*.error_tail and adjust test command, adapter, or --mount-ro.",
+    }
 
 
 def check_hermetic_home_paths(sandbox_profile, command_argvs, mount_ro, repo):
@@ -230,18 +378,12 @@ def new_file(path, data):
 ASCII_WS = " \t\r\n\v\f"
 
 
-def check_quote_length(quote, label, receipt_version=1):
+def check_quote_length(quote, label):
     if len(quote.strip(ASCII_WS).encode("utf-8")) < 8:
         raise ValueError(f"{label} has fewer than 8 trimmed UTF-8 bytes")
-    if receipt_version != 2 and len(quote.strip()) < 8:
-        raise ValueError(
-            f"CG-E006: legacy_quote_incompatible: {label} has >=8 UTF-8 bytes but fewer than 8 "
-            "Unicode characters required by countergreen.record/1; pick a quote of at least 8 characters "
-            "or pass --receipt-version 2"
-        )
 
 
-def resolve_oracle_shorthand(repo, base, spec, receipt_version=1):
+def resolve_oracle_shorthand(repo, base, spec):
     path, sep, raw_line = spec.rpartition(":")
     if not sep or not path or not raw_line.isdigit() or int(raw_line) < 1:
         raise ValueError(f"--oracle must be PATH:LINE with a positive 1-based line number, got {spec!r}")
@@ -252,7 +394,7 @@ def resolve_oracle_shorthand(repo, base, spec, receipt_version=1):
     if line_no > len(lines):
         raise ValueError(f"--oracle line {line_no} out of range for {path!r} ({len(lines)} lines)")
     quote = lines[line_no - 1].decode("utf-8").strip(ASCII_WS)
-    check_quote_length(quote, f"--oracle line {path}:{line_no}", receipt_version)
+    check_quote_length(quote, f"--oracle line {path}:{line_no}")
     return path, quote, f"{base}:{path}:{line_no}"
 
 
@@ -298,20 +440,52 @@ def derive_baseline_status(phases):
     }.get(suite.get("outcome"), "inconclusive")
 
 
-def summarize_phases(record_doc, receipt_doc):
-    runs = record_doc.get("runs") or {}
+def phase_outcome_from_attempts(attempts):
+    if not attempts:
+        return "ERROR"
+    outcomes = [a.get("outcome") for a in attempts]
+    if all(o == "PASS" for o in outcomes):
+        return "PASS"
+    if all(o == "ASSERT_FAIL" for o in outcomes):
+        return "ASSERT_FAIL"
+    if all(o == "EXCEPTION_FAIL" for o in outcomes):
+        return "EXCEPTION_FAIL"
+    if any(o == "TIMEOUT" for o in outcomes):
+        return "TIMEOUT"
+    if any(o == "ERROR" for o in outcomes):
+        return "ERROR"
+    if any(o == "PASS" for o in outcomes) and any(o in ("ASSERT_FAIL", "EXCEPTION_FAIL") for o in outcomes):
+        return "FLAKY"
+    return outcomes[0] or "ERROR"
+
+
+def phase_failure_signature(attempts):
+    for attempt in attempts:
+        for fc in attempt.get("failed_checks") or []:
+            sig = (fc.get("signature") or "").strip()
+            if sig:
+                return sig
+        detail = (attempt.get("error_detail") or "").strip()
+        if detail:
+            return detail
+    return None
+
+
+def summarize_phases(witness_doc, out_dir):
     phases = {}
-    for name, obs in (receipt_doc.get("phases") or {}).items():
+    for name, obs in (witness_doc.get("phases") or {}).items():
         if not isinstance(obs, dict):
             continue
-        run = runs.get(name) if isinstance(runs.get(name), dict) else None
-        outcome = obs.get("outcome")
-        tail = (run.get("output_tail") or "").strip() if run is not None else ""
+        attempts = obs.get("attempts") or []
+        outcome = phase_outcome_from_attempts(attempts)
+        tail_path = out_dir / "tails" / f"{name}.txt"
+        tail = tail_path.read_text(encoding="utf-8", errors="replace").strip() if tail_path.is_file() else ""
         phases[name] = {
             "outcome": outcome,
-            "exit_codes": obs.get("exit_codes"),
-            "failure_signature": obs.get("failure_signature") or None,
-            "duration_ms": run.get("duration_ms") if run is not None else None,
+            "exit_codes": [a.get("exit_code") for a in attempts],
+            "failure_signature": phase_failure_signature(attempts),
+            "duration_ms": [a.get("duration_ms") for a in attempts],
+            "cached_observation": bool(obs.get("cached_observation")),
             "error_tail": tail or None if outcome != "PASS" else None,
         }
     return phases
@@ -331,12 +505,12 @@ def review(args):
         cache_dir = args.cache_dir.resolve()
         if any(cache_dir.is_relative_to(path) for path in protected):
             raise ValueError("--cache-dir must be outside the checkout and its Git directories")
-    record, receipt, blob, card = (out / n for n in ("record.json", "receipt.json", "oracle.blob", "card.md"))
+    witness, card = (out / n for n in ("witness.json", "card.md"))
     patch_files = {
         out / f"{kind}.patch": getattr(args, f"{kind}_file")
         for kind in ("candidate", "variant") if getattr(args, f"{kind}_file")
     }
-    for path in (record, receipt, blob, card, *patch_files):
+    for path in (witness, card, *patch_files):
         if path.exists() or path.is_symlink():
             raise ValueError(f"refusing to overwrite {path}")
 
@@ -350,6 +524,30 @@ def review(args):
         raise ValueError(f"cg is not executable: {cg}")
     verifier = file_path(args.verifier_bin)
     verifier_argv = [sys.executable, "-B", verifier] if verifier.suffix == ".py" else [verifier]
+    head = commit(repo, args.head_ref)
+    base = commit(repo, args.base_ref) if args.base_ref else None
+    if args.profile is not None:
+        if args.config is not None:
+            raise ValueError("pass either --config or --profile, not both")
+        if args.profile != "starter":
+            raise ValueError(f"unknown --profile {args.profile!r} (available: starter)")
+        args.config = ROOT / "examples" / "profiles" / "starter.toml"
+    base_policy_tmp = None
+    if args.config is None and base is not None:
+        base_policy_tmp = tempfile.TemporaryDirectory(prefix=".cg-base-policy-")
+        base_pol = load_base_policy_if_present(repo, base, head, Path(base_policy_tmp.name))
+        if base_pol is not None:
+            args.config = base_pol
+    try:
+        return _review_with_resolved_policy(args, started, repo, protected, out, witness, card,
+                                            patch_files, has_candidate, has_variant, cg, verifier_argv, head, base)
+    finally:
+        if base_policy_tmp is not None:
+            base_policy_tmp.cleanup()
+
+
+def _review_with_resolved_policy(args, started, repo, protected, out, witness, card,
+                                 patch_files, has_candidate, has_variant, cg, verifier_argv, head, base):
     config_path, runner_path, policy, selected_runner = inspect_external_policy(cg, args, protected)
 
     has_cfg_profile, cfg_profile = policy_setting(policy, "sandbox.profile")
@@ -374,8 +572,6 @@ def review(args):
             "strict defect replay requires a structured --adapter (pytest_junit, vitest_json, go_json, or tap), not 'none'"
         )
 
-    head = commit(repo, args.head_ref)
-    base = commit(repo, args.base_ref) if args.base_ref else None
     candidate_argv = shlex.split(args.candidate_cmd) if args.candidate_cmd else None
     check_hermetic_home_paths(effective_profile, (effective_test_argv, candidate_argv), args.mount_ro, repo)
 
@@ -383,16 +579,15 @@ def review(args):
     blob_path = args.expected_source_blob_path
     source_quote = args.expected_source_quote
     source_ref = args.expected_source_ref
-    receipt_version = args.receipt_version or 1
     if args.oracle:
         if not base:
             raise ValueError("--oracle requires --base-ref")
-        blob_path, source_quote, default_ref = resolve_oracle_shorthand(repo, base, args.oracle, receipt_version)
+        blob_path, source_quote, default_ref = resolve_oracle_shorthand(repo, base, args.oracle)
         blob_rev = base
         if not source_ref:
             source_ref = default_ref
     elif source_quote is not None:
-        check_quote_length(source_quote, "--expected-source-quote", receipt_version)
+        check_quote_length(source_quote, "--expected-source-quote")
 
     has_cfg_repeats, _ = policy_setting(policy, "replay.repeats")
     has_cfg_timeout_ms, _ = policy_setting(policy, "replay.timeout_ms")
@@ -411,7 +606,7 @@ def review(args):
         "local_trusted" if args.config is None else None
     )
 
-    replay = [cg, "replay", "--strict-receipt", "--repo-root", repo, "--head-ref", head]
+    replay = [cg, "replay", "--repo-root", repo, "--head-ref", head]
     if base:
         replay.extend(("--base-ref", base))
     overrides = {
@@ -432,6 +627,8 @@ def review(args):
             value = value.resolve()
         if value is not None:
             replay.extend(("--" + key.replace("_", "-"), str(value)))
+    for cid in args.control_test_id:
+        replay.extend(("--control-test-id", cid))
     for option in args.policy_option:
         replay.extend(("--policy-option", option))
     for mount in args.mount_ro:
@@ -491,28 +688,39 @@ def review(args):
         def run(*argv):
             return subprocess.run(argv, cwd=work, env=env, capture_output=True, check=False)
 
-        built = run(*replay, "--out", work / record.name, "--receipt-out", work / receipt.name)
-        if not all((work / dest.name).is_file() for dest in (record, receipt)):
+        bundle_work = work / "bundle"
+        built = run(*replay, "--dir", bundle_work)
+        work_witness = bundle_work / "witness.json"
+        if not work_witness.is_file():
             detail = built.stderr.decode(errors="replace").strip()
-            raise ValueError(f"replay did not produce both artifacts (exit {built.returncode}): {detail}")
-        # Publish the producer files unchanged; link fails if a destination appeared meanwhile.
-        for dest in (*patch_files, record, receipt):
+            raise ValueError(f"replay did not produce witness bundle (exit {built.returncode}): {detail}")
+        # Publish witness + bundle attachments unchanged; link fails if a destination appeared meanwhile.
+        witness.hardlink_to(work_witness)
+        for dest in patch_files:
             dest.hardlink_to(work / dest.name)
-        record_raw, receipt_raw = record.read_bytes(), receipt.read_bytes()
-        record_doc, receipt_doc = json_object(record_raw), json_object(receipt_raw)
-        expected_receipt_schema = f"countergreen.receipt/{receipt_version}"
-        for document, schema in ((record_doc, "countergreen.record/1"), (receipt_doc, expected_receipt_schema)):
-            if document.get("schema") != schema or document.get("owner_decision", False) is not None:
-                raise ValueError(f"invalid envelope or non-null owner decision for {schema}")
-        evidence = ["--record", record, "--receipt", receipt]
-        if blob_rev:
-            new_file(blob, git(repo, "show", f"{blob_rev}:{blob_path}"))
-            evidence.extend(("--blob", blob))
+        witness_raw = witness.read_bytes()
+        witness_doc = json_object(witness_raw)
+        if witness_doc.get("schema") != "countergreen.witness/2" or witness_doc.get("owner_decision", False) is not None:
+            raise ValueError("invalid envelope or non-null owner decision for countergreen.witness/2")
+        for att in witness_doc.get("attachments") or []:
+            rel = att.get("rel_path") if isinstance(att, dict) else None
+            if not isinstance(rel, str) or not rel:
+                continue
+            src_att = bundle_work / rel
+            dst_att = out / rel
+            if src_att.is_file():
+                dst_att.parent.mkdir(parents=True, exist_ok=True)
+                if dst_att.exists() or dst_att.is_symlink():
+                    raise ValueError(f"refusing to overwrite {dst_att}")
+                dst_att.hardlink_to(src_att)
 
-        v = run(cg, "verify", *evidence, "--json")
-        v_json = work / "cli.json"
-        v_json.write_bytes(v.stdout)
-        mit = run(*verifier_argv, *evidence, "--compare-cli", v_json, "--json")
+        evidence = ["--dir", out]
+        # S4-tech: run V and MIT independent verifiers in parallel.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            v_fut = pool.submit(run, cg, "verify", *evidence, "--json")
+            mit_fut = pool.submit(run, *verifier_argv, *evidence, "--json")
+            v = v_fut.result()
+            mit = mit_fut.result()
         if v.returncode or mit.returncode:
             details = b"\n".join((v.stdout, v.stderr, mit.stdout, mit.stderr)).decode(errors="replace").strip()
             raise ValueError(f"verification failed (V={v.returncode}, MIT={mit.returncode}): {details}")
@@ -520,15 +728,24 @@ def review(args):
         if v_result.get("ok") is not True or mit_result.get("ok") is not True or v_result != mit_result:
             raise ValueError("verification did not return matching successful results")
 
-        md = run(cg, "verify", *evidence, "--as", "md")
-        if md.returncode or b"\nOwner decision: null" not in md.stdout:
-            raise ValueError(f"review card invalid (V={md.returncode})")
-        new_file(card, md.stdout)
+        card_text = review_card.render_review_card(
+            witness_doc, bundle_dir=out, v_result=v_result, mit_result=mit_result,
+            bundle_hint=str(out),
+        )
+        if "\nOwner decision: null" not in card_text and "owner_decision: null" not in card_text:
+            raise ValueError("review card invalid: missing owner_decision: null")
+        new_file(card, card_text.encode("utf-8"))
 
-    oracle_meta = receipt_doc.get("oracle") if isinstance(receipt_doc.get("oracle"), dict) else {}
-    sandbox_meta = receipt_doc.get("sandbox") if isinstance(receipt_doc.get("sandbox"), dict) else {}
-    phases = summarize_phases(record_doc, receipt_doc)
-    source_modified = oracle_meta.get("source_modified_by_head")
+    conc = witness_doc.get("conclusion") if isinstance(witness_doc.get("conclusion"), dict) else {}
+    oracle_meta = witness_doc.get("oracle") if isinstance(witness_doc.get("oracle"), dict) else {}
+    sandbox_meta = conc.get("sandbox") if isinstance(conc.get("sandbox"), dict) else {}
+    phases = summarize_phases(witness_doc, out)
+    source_relation = oracle_meta.get("source_relation")
+    source_modified = (
+        source_relation in ("changed_span", "deleted_in_head")
+        if isinstance(source_relation, str)
+        else None
+    )
     if source_modified is True and not args.policy_option:
         print(
             f"review-replay: hint: oracle path {blob_path!r} was modified by HEAD; cite an unchanged BASE path "
@@ -536,16 +753,22 @@ def review(args):
             file=sys.stderr,
         )
     return dict(
+        ok=True,
         verified_parity=True,
         replay_exit=built.returncode,
-        completion_state=record_doc.get("completion_state"),
+        completion_state=conc.get("completion_state"),
         baseline_status=derive_baseline_status(phases),
-        witness_class=record_doc["witness_class"],
-        semantic_status=receipt_doc["semantic_status"],
-        attribution=receipt_doc["attribution"],
-        reason=receipt_doc.get("reason") or record_doc.get("reason"),
-        errors=record_doc.get("errors", []),
-        oracle_kind=(record_doc.get("expected_source") or {}).get("kind"),
+        witness_class=conc.get("semantic_status"),
+        replay_status=conc.get("replay_status"),
+        semantic_status=conc.get("semantic_status"),
+        attribution=conc.get("attribution"),
+        base_relation=conc.get("base_relation"),
+        positive_control=conc.get("positive_control"),
+        reason=conc.get("reason_code"),
+        reason_code=conc.get("reason_code"),
+        errors=conc.get("errors", []),
+        oracle_kind=oracle_meta.get("kind"),
+        source_relation=source_relation,
         source_modified_by_head=source_modified,
         sandbox_network_denied=sandbox_meta.get("network_denied"),
         cleanup_verified=sandbox_meta.get("cleanup_verified"),
@@ -553,11 +776,12 @@ def review(args):
         error_tail_scope="stderr_last_attempt",
         warnings=warnings,
         wall_s=round(time.monotonic() - started, 3),
-        record_path=str(record),
-        record_sha256=hashlib.sha256(record_raw).hexdigest(),
-        receipt_path=str(receipt),
-        receipt_sha256=hashlib.sha256(receipt_raw).hexdigest(),
+        witness_path=str(witness),
+        witness_sha256=hashlib.sha256(witness_raw).hexdigest(),
+        semantic_fingerprint=witness_doc.get("semantic_fingerprint"),
         card_path=str(card),
+        card_l0=review_card.extract_card_l0(card_text),
+        next=build_next_action(conc, oracle_meta, cg, repo, base, head),
         owner_decision=None,
     )
 
@@ -582,14 +806,14 @@ def main(argv=None):
         "spec", "doc", "reference_impl", "fixture", "metamorphic", "owner_question", "characterization",
     ))
     parser.add_argument("--adapter", choices=("pytest_junit", "vitest_json", "go_json", "tap", "none"))
+    parser.add_argument("--profile", help="named immutable policy profile (e.g. starter)")
     parser.add_argument("--sandbox-profile", choices=("local_trusted", "hermetic"))
+    parser.add_argument("--control-test-id", action="append", default=[], metavar="TEST_ID")
     parser.add_argument("--policy-option", action="append", default=[], metavar="LABEL::CRITERION")
     parser.add_argument("--mount-ro", action="append", default=[], metavar="HOST:GUEST")
     parser.add_argument("--env-pass", action="append", default=[], metavar="KEY")
     parser.add_argument("--env-set", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--expect-failure", help="required failure_signature substring for strict candidate failure")
-    parser.add_argument("--receipt-version", type=int, choices=(1, 2),
-                        help="receipt contract version (1=default receipt/1, 2=receipt/2 property-aware attribution)")
     parser.add_argument("--repeats", type=int)
     parser.add_argument("--timeout", type=float, help="seconds per replay attempt")
     parser.add_argument("--max-output-bytes", type=int, help="native per-attempt capture limit")
@@ -607,8 +831,8 @@ def main(argv=None):
         parser.error("--timeout must be positive and within native replay limits")
     if args.max_output_bytes is not None and not 1 <= args.max_output_bytes <= 16 * 1024 * 1024:
         parser.error("--max-output-bytes must be between 1 byte and 16 MiB")
-    if args.test_cmd is None and args.config is None:
-        parser.error("--test-cmd is required unless --config supplies a runner profile")
+    if args.test_cmd is None and args.config is None and args.profile is None and args.base_ref is None:
+        parser.error("--test-cmd is required unless --config, --profile, or BASE .countergreen/ supplies a runner profile")
     if (args.test_cmd is not None and not args.test_cmd.strip()) or (
             args.candidate_cmd is not None and not args.candidate_cmd.strip()):
         parser.error("test commands must not be empty")
@@ -617,6 +841,16 @@ def main(argv=None):
     try:
         summary = review(args)
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
+        reason_code, next_action = classify_error_next(error)
+        err_doc = {
+            "ok": False,
+            "verified_parity": False,
+            "reason_code": reason_code,
+            "error": str(error),
+            "next": next_action,
+            "owner_decision": None,
+        }
+        print(json.dumps(err_doc, sort_keys=True))
         print(f"review-replay: {error}", file=sys.stderr)
         return 1
     print(json.dumps(summary, sort_keys=True))

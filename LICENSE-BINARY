@@ -60,13 +60,15 @@ Copyright (c) 2026 Lukasz Radkiewicz (rad-ox). All rights reserved.
    in local development or CI/CD environments requires an active COUNTERGREEN
    Pro or Enterprise commercial license, an Open-Source Maintainer Grant under
    Section 2 below, or an authorized evaluation agreement with the copyright
-   holder (`rad-ox@users.noreply.github.com`).
+   holder (via [`https://github.com/rad-ox/countergreen/issues/new`](https://github.com/rad-ox/countergreen/issues/new)).
 2. **Open-Source Maintainer Grant (Complimentary Upon Request).** Maintainers
    and owners of public open-source repositories distributed under an
    OSI-approved open-source license may request a complimentary,
    non-transferable **COUNTERGREEN Enterprise** license for their open-source
-   repositories by contacting `rad-ox@users.noreply.github.com` with the
-   repository URL. Complimentary grants are issued at the copyright holder's
+   repositories by opening an issue at
+   `https://github.com/rad-ox/countergreen/issues/new` titled
+   `[OSS Grant] <owner/repo>` with the repository URL and OSI license
+   identifier. Complimentary grants are issued at the copyright holder's
    discretion, are restricted to the named public open-source repository (not
    private repositories or internal commercial workloads), prohibit committing
    or publicly mirroring the `cg-pro` / `cg-enterprise` binaries or exposing

@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
@@ -33,6 +34,8 @@ SWITCHES = ("require_combined", "require_base_attribution", "skip_base_candidate
 REQUIRED = {"id", "repo", "base", "head", "test_cmd", "expected_source_kind", "sandbox_profile"}
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 DISPOSITIONS = frozenset({"accepted_test", "confirmed_defect", "intended_behavior", "rejected", "pending", "no_offer"})
+OFFER_KINDS = frozenset({"test_candidate", "owner_question", "no_offer"})
+MIN_OFFERS_FOR_VERDICT = 10
 WILSON_Z_95 = 1.959963984540054
 
 
@@ -52,10 +55,11 @@ def summarize_dispositions(path):
     entries = wire.get("prs") if isinstance(wire, dict) else None
     if not isinstance(entries, list):
         raise ValueError("dispositions file must contain a prs array")
-    eligible = offered = accepted = pending = no_offer = 0
+    eligible = excluded = offered = test_offered = owner_questions = owner_questions_resolved = accepted = pending = no_offer = 0
     all_mins, offered_mins, missing_mins = [], [], 0
     seen_defects = set()
     confirmed_by_attr = Counter()
+    exclusions_by_reason = Counter()
     for i, item in enumerate(entries):
         if not isinstance(item, dict) or not text(item.get("id")):
             raise ValueError(f"dispositions.prs[{i}]: missing valid id")
@@ -63,17 +67,33 @@ def summarize_dispositions(path):
         if disp not in DISPOSITIONS:
             raise ValueError(f"dispositions.prs[{i}]: invalid disposition {disp!r}")
         if item.get("eligible", True) is False:
+            excluded += 1
+            raw_reason = item.get("exclusion_reason")
+            reason = raw_reason.strip() if isinstance(raw_reason, str) and raw_reason.strip() else "unspecified"
+            exclusions_by_reason[reason] += 1
             continue
         eligible += 1
         is_offered = bool(item.get("offered", disp != "no_offer"))
+        raw_kind = item.get("offer_kind")
+        if raw_kind is not None and raw_kind not in OFFER_KINDS:
+            raise ValueError(f"dispositions.prs[{i}]: invalid offer_kind {raw_kind!r}")
+        offer_kind = raw_kind or ("no_offer" if not is_offered else (
+            "owner_question" if item.get("semantic_status") == "unresolved_policy" else "test_candidate"
+        ))
         if is_offered:
             offered += 1
+            if offer_kind == "owner_question":
+                owner_questions += 1
+                if disp != "pending":
+                    owner_questions_resolved += 1
+            else:
+                test_offered += 1
+                if disp in ("accepted_test", "confirmed_defect"):
+                    accepted += 1
+                if disp == "pending":
+                    pending += 1
         else:
             no_offer += 1
-        if disp in ("accepted_test", "confirmed_defect"):
-            accepted += 1
-        if disp == "pending":
-            pending += 1
         is_confirmed = bool(item.get("confirmed_defect", disp == "confirmed_defect"))
         if is_confirmed:
             key = item.get("defect_key") or item["id"]
@@ -91,17 +111,34 @@ def summarize_dispositions(path):
         else:
             raise ValueError(f"dispositions.prs[{i}]: human_minutes must be null or a nonnegative finite number")
     confirmed = len(seen_defects)
+    rate = round(accepted / test_offered, 4) if test_offered else None
+    if test_offered < MIN_OFFERS_FOR_VERDICT:
+        gate_decision = "extend_pilot_insufficient_offers"
+    elif rate >= 0.5:
+        gate_decision = "meets_acceptance_threshold"
+    elif rate < 0.25:
+        gate_decision = "freeze_below_floor"
+    else:
+        gate_decision = "freeze_below_threshold"
     return {
+        "card_version": "review_card/2",
         "eligible_prs": eligible,
+        "excluded_prs": excluded,
+        "exclusions_by_reason": dict(sorted(exclusions_by_reason.items())),
         "offered_prs": offered,
+        "test_offered_prs": test_offered,
+        "owner_question_prs": owner_questions,
+        "owner_question_resolved": owner_questions_resolved,
         "no_offer_prs": no_offer,
         "accepted_tests": accepted,
         "pending_offers": pending,
-        "acceptance_rate": round(accepted / offered, 4) if offered else None,
-        "acceptance_wilson_95": wilson_ci_95(accepted, offered),
+        "min_offers_floor": MIN_OFFERS_FOR_VERDICT,
+        "gate_decision": gate_decision,
+        "acceptance_rate": rate,
+        "acceptance_wilson_95": wilson_ci_95(accepted, test_offered),
         "confirmed_defects": confirmed,
         "confirmed_per_100_eligible": round(100.0 * confirmed / eligible, 2) if eligible else None,
-        "confirmed_wilson_95": wilson_ci_95(confirmed, offered),
+        "confirmed_wilson_95": wilson_ci_95(confirmed, test_offered),
         "confirmed_by_attribution": dict(sorted(confirmed_by_attr.items())),
         "human_minutes_median_all": round(statistics.median(all_mins), 2) if all_mins else None,
         "human_minutes_median_offered": round(statistics.median(offered_mins), 2) if offered_mins else None,
@@ -220,28 +257,28 @@ def replay_job(cg, verifier, job, work, card):
     def run(*argv):
         return invoke(argv, work, env)
 
-    record, receipt, cli_json, blob = (
-        work / name for name in ("record.json", "receipt.json", "cli.json", "oracle.blob")
-    )
+    bundle_dir = work / "bundle"
+    witness = bundle_dir / "witness.json"
+    blob = work / "oracle.blob"
     try:
-        result = run(cg, "replay", *options, "--strict-receipt", "--out", record, "--receipt-out", receipt)
+        result = run(cg, "replay", *options, "--dir", bundle_dir)
         row["replay_exit"] = result.returncode
         if result.returncode:
             errors.append(f"replay exited {result.returncode}")
-        if not (record.is_file() and receipt.is_file()):
-            errors.append("replay did not emit a record/receipt pair")
+        if not witness.is_file():
+            errors.append("replay did not emit a countergreen.witness/2 bundle")
             return row
-        record_data = evidence_object(record.read_bytes())
-        receipt_data = evidence_object(receipt.read_bytes())
-        valid_envelopes = True
-        for document, schema in ((record_data, "countergreen.record/1"),
-                                 (receipt_data, "countergreen.receipt/1")):
-            if document.get("schema") != schema or document.get("owner_decision", False) is not None:
-                errors.append(f"invalid envelope or non-null owner decision for {schema}")
-                valid_envelopes = False
-        args = ["--record", record, "--receipt", receipt]
-        oracle = receipt_data.get("oracle")
-        if isinstance(oracle, dict) and (oracle.get("blob_rev") or oracle.get("blob_path")):
+        witness_data = evidence_object(witness.read_bytes())
+        valid_envelope = (
+            witness_data.get("schema") == "countergreen.witness/2"
+            and witness_data.get("owner_decision", False) is None
+        )
+        if not valid_envelope:
+            errors.append("invalid envelope or non-null owner decision for countergreen.witness/2")
+        args = ["--dir", bundle_dir]
+        oracle = witness_data.get("oracle")
+        has_bundle_blob = (bundle_dir / "blobs" / "oracle.bin").is_file()
+        if isinstance(oracle, dict) and (oracle.get("blob_rev") or oracle.get("blob_path")) and not has_bundle_blob:
             revision, path = oracle.get("blob_rev"), oracle.get("blob_path")
             try:
                 if not isinstance(revision, str) or not SHA.fullmatch(revision) or not text(path):
@@ -251,36 +288,48 @@ def replay_job(cg, verifier, job, work, card):
             except (OSError, ValueError, subprocess.SubprocessError):
                 errors.append("could not recover pinned oracle blob")
                 return row
-        v = run(cg, "verify", *args, "--json")
-        cli_json.write_bytes(v.stdout)
-        mit = run(*verifier, *args, "--compare-cli", cli_json, "--json")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            v_fut = pool.submit(run, cg, "verify", *args, "--json")
+            mit_fut = pool.submit(run, *verifier, *args, "--json")
+            v, mit = v_fut.result(), mit_fut.result()
         checks = evidence_object(v.stdout), evidence_object(mit.stdout)
-        row["parity"] = v.returncode == mit.returncode and v.returncode in (0, 1) and all(
-            check.get("ok") is (v.returncode == 0) for check in checks
+        row["parity"] = (
+            v.returncode == mit.returncode and v.returncode in (0, 1)
+            and all(check.get("ok") is (v.returncode == 0) for check in checks)
+            and (v.returncode != 0 or checks[0] == checks[1])
         )
         row["verified"] = row["parity"] and v.returncode == 0
         if not row["verified"]:
             errors.append(f"verification failed (V={v.returncode}, MIT={mit.returncode})")
         md = run(cg, "verify", *args, "--as", "md")
-        if valid_envelopes and row["verified"] and md.returncode == 0 and b"\nOwner decision: null" in md.stdout:
+        if valid_envelope and row["verified"] and md.returncode == 0 and b"\nOwner decision: null" in md.stdout:
             if card is not None:
                 with card.open("xb") as stream:
                     stream.write(md.stdout)
             row["card_rendered"] = True
         elif md.returncode or b"\nOwner decision: null" not in md.stdout:
             errors.append(f"review card invalid (V={md.returncode})")
-        status = receipt_data.get("semantic_status")
+        conc = witness_data.get("conclusion") if isinstance(witness_data.get("conclusion"), dict) else {}
+        status = conc.get("semantic_status")
         if row["verified"] and text(status):
             row["semantic_status"] = status
-            row["witness_class"] = record_data.get("witness_class")
-            row["completion_state"] = record_data.get("completion_state")
-            row["replay_reason"] = receipt_data.get("reason")
-            row["sandbox"] = receipt_data.get("sandbox")
-            phase_failures = {
-                name: obs["failure_signature"]
-                for name, obs in (receipt_data.get("phases") or {}).items()
-                if isinstance(obs, dict) and obs.get("failure_signature")
-            }
+            row["witness_class"] = status
+            row["completion_state"] = conc.get("completion_state")
+            row["replay_reason"] = conc.get("reason_code")
+            row["base_relation"] = conc.get("base_relation")
+            row["positive_control"] = conc.get("positive_control")
+            row["sandbox"] = conc.get("sandbox")
+            phase_failures = {}
+            for name, obs in (witness_data.get("phases") or {}).items():
+                if not isinstance(obs, dict):
+                    continue
+                for attempt in obs.get("attempts") or []:
+                    for fc in attempt.get("failed_checks") or []:
+                        if fc.get("signature"):
+                            phase_failures[name] = fc["signature"]
+                            break
+                    if name in phase_failures:
+                        break
             if phase_failures:
                 row["phase_failures"] = phase_failures
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -338,6 +387,7 @@ def pilot(cg, verifier, manifest, out, cards_dir=None, dispositions=None):
     verified_pairs = sum(row["verified"] for row in rows)
     cards_rendered = sum(row["card_rendered"] for row in rows)
     report = dict(
+        card_version="review_card/2",
         total_prs=len(rows), by_semantic_status=dict(Counter(row["semantic_status"] for row in rows)),
         v_mit_parity=parity_pairs, verified_pairs=verified_pairs,
         cards_rendered=cards_rendered,

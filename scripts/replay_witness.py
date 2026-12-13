@@ -127,14 +127,21 @@ def invalid_oracle(reason, message):
     return ReplayError(reason, message, state="safely_aborted", witness="invalid_oracle")
 
 
+ASCII_WS = " \t\r\n\v\f"
+
+
+def stripped_quote_len(text):
+    return len((text or "").strip(ASCII_WS).encode("utf-8"))
+
+
 def verify_oracle(args, record):
     source = record["expected_source"]
     quote = source["quote"]
     if args.expected_source_file is not None:
         source["quote_verified"] = False
-    if quote is not None and len(quote.strip()) < 8:
+    if quote is not None and stripped_quote_len(quote) < 8:
         raise invalid_oracle("expected_source_quote_too_short",
-                             "--expected-source-quote must contain at least 8 characters after stripping")
+                             "--expected-source-quote must contain at least 8 UTF-8 bytes after stripping")
     if args.expected_source_file is not None:
         if not quote:
             raise invalid_oracle("quote_not_verified", "--expected-source-quote is required with a source file")

@@ -1,15 +1,21 @@
 name: Countergreen Free advisory
 description: Read a checked-out Git diff and optionally triage a supplied mutation report.
 inputs:
+  mode:
+    description: 'Action mode: "advisory" (default, cg intake/triage) or "verifier" (zero-binary MIT verifier on a witness JSON file).'
+    default: 'advisory'
+  witness:
+    description: Workspace-relative path to a Countergreen witness/record JSON file (required when mode is verifier).
+    default: ''
   version:
-    description: Countergreen Free release version without the v prefix.
-    required: true
+    description: Countergreen Free release version without the v prefix (required in advisory mode).
+    default: ''
   repository:
     description: Public GitHub release repository in owner/name form.
     default: 'rad-ox/countergreen'
   sha256:
-    description: Independently pinned SHA-256 of the Linux x86_64 release tarball, required even in offline mode.
-    required: true
+    description: Independently pinned SHA-256 of the Linux x86_64 release tarball (required in advisory mode).
+    default: ''
   base-ref:
     description: Base commit ref; defaults to the pull request base SHA or HEAD~1.
     default: ''
@@ -50,6 +56,9 @@ outputs:
   advisory-only:
     description: Always true on success; no owner decision is made.
     value: ${{ steps.advisory.outputs.advisory-only }}
+  verified:
+    description: True when mode=verifier passes independent MIT verification.
+    value: ${{ steps.advisory.outputs.verified }}
 runs:
   using: composite
   steps:
@@ -57,6 +66,9 @@ runs:
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
+        CG_ACTION_PATH: ${{ github.action_path }}
+        CG_MODE: ${{ inputs.mode }}
+        CG_WITNESS: ${{ inputs.witness }}
         CG_VERSION: ${{ inputs.version }}
         CG_REPOSITORY: ${{ inputs.repository }}
         CG_SHA256: ${{ inputs.sha256 }}
@@ -84,11 +96,83 @@ runs:
         export LC_ALL=C
         umask 077
 
+        clean_relative() {
+          [[ -n $1 && $1 != /* && $1 != -* && $1 != *\\* &&
+             ! $1 =~ [[:cntrl:]] && ! /$1/ =~ (//|/\.\.?/) ]]
+        }
+        [[ $CG_MODE == advisory || $CG_MODE == verifier ]] ||
+          die 'mode must be advisory or verifier.'
+        [[ $CG_WRITE_SUMMARY == true || $CG_WRITE_SUMMARY == false ]] ||
+          die 'write-summary must be true or false.'
+
+        if [[ $CG_MODE == verifier ]]; then
+          clean_relative "$CG_WITNESS" || die 'witness must be a clean workspace-relative path in verifier mode.'
+          cd -P -- "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE must be set}"
+          summary=
+          [[ $CG_WRITE_SUMMARY != true ]] || summary=${GITHUB_STEP_SUMMARY:-}
+          output=${GITHUB_OUTPUT:-}
+          verifier_script="${CG_ACTION_PATH:?GITHUB_ACTION_PATH must be set}/verifier/cg_verify.py"
+          [[ -f $verifier_script ]] || die 'MIT verifier script verifier/cg_verify.py is missing.'
+          python3 -I -B - "$PWD" "$CG_WITNESS" "$verifier_script" "$output" "$summary" <<'PY'
+        import json
+        from pathlib import Path
+        import subprocess
+        import sys
+
+        root, witness_rel, verifier, output_p, summary_p = sys.argv[1:]
+        root = Path(root)
+        try:
+            for ch in filter(None, (output_p, summary_p)):
+                p = Path(ch)
+                r = p.resolve(strict=True)
+                if p != r or root in r.parents or not p.is_file() or p.stat().st_nlink != 1:
+                    raise ValueError("unsafe runner channel")
+            wpath = (root / witness_rel).resolve(strict=True)
+            if root not in wpath.parents or not wpath.is_file():
+                raise ValueError("witness must be a regular file inside the workspace")
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"Countergreen advisory: {exc}", file=sys.stderr)
+            sys.exit(2)
+
+        proc = subprocess.run([sys.executable, "-I", "-B", verifier, str(wpath), "--json"],
+                              capture_output=True, text=True)
+        ok = False
+        payload = {}
+        if proc.stdout.strip():
+            try:
+                payload = json.loads(proc.stdout)
+                ok = proc.returncode == 0 and payload.get("ok") is True
+            except ValueError:
+                ok = False
+        if output_p:
+            with open(output_p, "a", encoding="utf-8") as fh:
+                fh.write("doctor-json={}\n")
+                fh.write("intake-ok=false\n")
+                fh.write("advisory-only=true\n")
+                fh.write(f"verified={'true' if ok else 'false'}\n")
+        if summary_p:
+            status = "PASS" if ok else "FAIL"
+            wclass = (payload.get("re_derived") or {}).get("witness_class") or "unknown"
+            with open(summary_p, "a", encoding="utf-8") as fh:
+                fh.write(f"### Countergreen MIT Verifier — {status} (Advisory Only · owner_decision: null)\n\n")
+                fh.write(f"- File: `{witness_rel}`\n- Witness class: `{wclass}`\n")
+                if payload.get("errors"):
+                    fh.write(f"- Errors: `{', '.join(map(str, payload['errors']))}`\n")
+                fh.write("\n")
+        if proc.stdout:
+            sys.stdout.write(proc.stdout)
+        if proc.stderr:
+            sys.stderr.write(proc.stderr)
+        sys.exit(0 if ok else 2)
+        PY
+          exit $?
+        fi
+
         number='(0|[1-9][0-9]*)'
         pre='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][A-Za-z0-9-]*)'
         build='[A-Za-z0-9-]+'
         semver="^${number}\.${number}\.${number}(-${pre}(\.${pre})*)?(\+${build}(\.${build})*)?$"
-        [[ $CG_VERSION =~ $semver ]] || die 'version must be a pinned semantic version such as 0.2.3.'
+        [[ $CG_VERSION =~ $semver ]] || die 'version must be a pinned semantic version such as 0.2.4.'
         [[ $CG_REPOSITORY =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ &&
            ! $CG_REPOSITORY =~ (^|/)\.\.?(/|$) ]] || die 'repository must be a valid owner/name.'
         [[ $CG_SHA256 =~ ^[0-9A-Fa-f]{64}$ ]] || die 'sha256 must be the pinned 64-hex tarball SHA-256.'
@@ -102,17 +186,11 @@ runs:
         fi
 
         safe_ref() { [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_./~^-]*$ && $1 != *..* ]]; }
-        clean_relative() {
-          [[ -n $1 && $1 != /* && $1 != -* && $1 != *\\* &&
-             ! $1 =~ [[:cntrl:]] && ! /$1/ =~ (//|/\.\.?/) ]]
-        }
         base_ref=${CG_BASE:-${CG_PR_BASE:-HEAD~1}}
         safe_ref "$base_ref" && safe_ref "$CG_HEAD" || die 'base-ref and head-ref must be safe Git refs.'
         [[ -z $CG_SCOPE ]] || clean_relative "$CG_SCOPE" || die 'scope must be a clean relative path.'
         [[ $CG_MAX_SPANS =~ ^[1-9][0-9]{0,2}$ ]] && ((CG_MAX_SPANS <= 200)) ||
           die 'max-spans must be an integer from 1 to 200.'
-        [[ $CG_WRITE_SUMMARY == true || $CG_WRITE_SUMMARY == false ]] ||
-          die 'write-summary must be true or false.'
         if [[ -n $CG_REPORT ]]; then
           clean_relative "$CG_REPORT" || die 'triage-report must be a clean workspace-relative path.'
           case "$CG_FORMAT" in

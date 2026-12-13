@@ -1,0 +1,57 @@
+{
+  "schema": "countergreen.record/1",
+  "record_kind": "witness_replay",
+  "completion_state": "completed",
+  "owner_decision": null,
+  "disposition": "ephemeral",
+  "errors": [],
+  "revs": {
+    "base": "39a523b32a9abb092bf72e06d270ca565137da7c",
+    "head": "d0a028739fc3c4b8db85f818c6c05fb8f3fb800a"
+  },
+  "variant": {
+    "present": true,
+    "patch_sha256": "f812ae5ccaca2e1df0cce8f4ec50e212a796525146fcb402e268f582e8d212db",
+    "summary": "Always project item 1's name instead of projecting the requested item's name.",
+    "touched_paths": ["catalog.py"]
+  },
+  "test_cmd": ["python3", "-m", "unittest", "discover", "-s", "tests"],
+  "candidate": {
+    "cmd": ["python3", "-m", "unittest", "review_candidate.CatalogLookupTest.test_returns_item_2_name"],
+    "patch_sha256": "bbdb9641e661bbf31704e68810ff901c03d6840bcfcfd05ac2b1f6746bbec3f0",
+    "summary": "Load item 1 as Pencil and item 2 as Notebook; assert that lookup(2) returns Notebook.",
+    "touched_paths": ["review_candidate.py"]
+  },
+  "expected_source": {
+    "kind": "doc",
+    "ref": "39a523b32a9abb092bf72e06d270ca565137da7c:docs/catalog.md",
+    "quote": "A lookup returns the stored name of the item identified by the requested ID.",
+    "quote_verified": true
+  },
+  "repeats": 2,
+  "runs": {
+    "suite_on_head": {
+      "total": 2, "passed": 2, "failed": 0, "timed_out": 0,
+      "consistent": true, "exit_codes": [0, 0], "duration_ms": [84.2, 83.1],
+      "output_tail": "..\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nOK\n"
+    },
+    "suite_on_variant": {
+      "total": 2, "passed": 2, "failed": 0, "timed_out": 0,
+      "consistent": true, "exit_codes": [0, 0], "duration_ms": [85.3, 83.8],
+      "output_tail": "..\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nOK\n"
+    },
+    "candidate_on_head": {
+      "total": 2, "passed": 2, "failed": 0, "timed_out": 0,
+      "consistent": true, "exit_codes": [0, 0], "duration_ms": [52.1, 52.4],
+      "output_tail": ".\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK\n"
+    },
+    "candidate_on_variant": {
+      "total": 2, "passed": 0, "failed": 2, "timed_out": 0,
+      "consistent": true, "exit_codes": [1, 1], "duration_ms": [52.9, 53.2],
+      "output_tail": "AssertionError: 'Pencil' != 'Notebook'\n- Pencil\n+ Notebook\n\n\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nFAILED (failures=1)\n"
+    }
+  },
+  "witness_class": "gap_witness",
+  "reason": "candidate_rejected_variant",
+  "policy_question": null
+}

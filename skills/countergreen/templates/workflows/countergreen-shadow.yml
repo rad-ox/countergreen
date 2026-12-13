@@ -1,0 +1,149 @@
+name: Countergreen shadow review (decoupled prover)
+
+# Copy to .github/workflows on a trusted branch. Decouples proposer (macOS/any OS)
+# from the Linux hermetic bwrap prover via a single JSON witness_request input —
+# no patches need to be committed to a trusted branch. Never wire this template
+# to pull_request_target or make it a required check.
+on:
+  workflow_dispatch:
+    inputs:
+      witness_request:
+        description: >-
+          Single JSON proposer request: {"base_ref":"...","head_ref":"...","test_cmd":"...",
+          "adapter":"pytest_junit","candidate_cmd":"...","candidate_patch_b64":"...",
+          "variant_patch_b64":null,"expected_source_kind":"doc","oracle":"PATH:LINE",
+          "control_test_ids":[],"expect_failure":null,"profile":"starter"}
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  shadow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - name: Check out the reviewed pilot ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pilot
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      # Configure these repository variables with the trusted public release repository
+      # (e.g. rad-ox/countergreen) and its pinned semantic version (e.g. 0.2.4).
+      - name: Require a pinned Countergreen release
+        env:
+          ENGINE_REPOSITORY: ${{ vars.COUNTERGREEN_REPOSITORY }}
+          ENGINE_VERSION: ${{ vars.COUNTERGREEN_VERSION }}
+        run: |
+          [[ "$ENGINE_REPOSITORY" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]
+          [[ "$ENGINE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]
+
+      - name: Download & SHA-256 verify precompiled Countergreen Free release
+        env:
+          ENGINE_REPOSITORY: ${{ vars.COUNTERGREEN_REPOSITORY }}
+          ENGINE_VERSION: ${{ vars.COUNTERGREEN_VERSION }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap python3-pytest
+          mkdir -p "$GITHUB_WORKSPACE/engine" "$GITHUB_WORKSPACE/engine/.build/tmp"
+          archive="cg-free-v${ENGINE_VERSION}-linux-x86_64.tar.gz"
+          base_url="https://github.com/${ENGINE_REPOSITORY}/releases/download/v${ENGINE_VERSION}"
+          curl -fsSL -o "$GITHUB_WORKSPACE/SHA256SUMS" "${base_url}/SHA256SUMS"
+          curl -fsSL -o "$GITHUB_WORKSPACE/${archive}" "${base_url}/${archive}"
+          (cd "$GITHUB_WORKSPACE" && grep -F "  ${archive}" SHA256SUMS | sha256sum --strict -c -)
+          tar -xzf "$GITHUB_WORKSPACE/${archive}" -C "$GITHUB_WORKSPACE/engine"
+          test -x "$GITHUB_WORKSPACE/engine/bin/cg"
+
+      # Only needed on Ubuntu 24.04 runners where AppArmor restricts unprivileged user namespaces.
+      - name: Enable unprivileged user namespaces if restricted
+        run: |
+          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns &&
+                "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" == 1 ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Require a qualified hermetic runtime
+        working-directory: engine
+        shell: bash
+        run: |
+          export TMPDIR="$PWD/.build/tmp"
+          ./bin/cg doctor --json | jq -e '.edition == "Free" and .runtime.hermetic_qualified == true'
+
+      # Decoupled replay: decodes the single witness_request JSON outside the checkout,
+      # loads policy strictly from BASE (abstaining if HEAD touched .countergreen/) or
+      # explicit --profile starter, replays in hermetic bwrap, and verifies V || MIT.
+      - name: Replay and dual-verify witness/2 bundle
+        id: replay
+        continue-on-error: true
+        env:
+          WITNESS_REQUEST: ${{ inputs.witness_request }}
+        run: |
+          python3 -B - <<'PY'
+          import base64, json, os, subprocess, sys
+          from pathlib import Path
+
+          ws = Path(os.environ["GITHUB_WORKSPACE"])
+          pilot, engine = ws / "pilot", ws / "engine"
+          stage, out_dir = engine / ".build" / "stage", engine / ".build" / "shadow"
+          stage.mkdir(parents=True, exist_ok=True)
+          req = json.loads(os.environ["WITNESS_REQUEST"])
+          if not isinstance(req, dict):
+              raise SystemExit("witness_request must be a JSON object")
+
+          argv = [
+              sys.executable, "-B", str(engine / "scripts" / "review_replay.py"),
+              "--cg-bin", str(engine / "bin" / "cg"),
+              "--verifier-bin", str(engine / "verifier" / "cg_verify.py"),
+              "--repo-root", str(pilot),
+              "--base-ref", str(req.get("base_ref") or "HEAD~1"),
+              "--head-ref", str(req.get("head_ref") or "HEAD"),
+              "--sandbox-profile", "hermetic",
+              "--expected-source-kind", str(req["expected_source_kind"]),
+              "--out-dir", str(out_dir),
+          ]
+          if req.get("profile"):
+              argv.extend(("--profile", str(req["profile"])))
+          for key in ("test_cmd", "adapter", "candidate_cmd", "candidate_summary",
+                      "variant_summary", "oracle", "expected_source_ref",
+                      "expected_source_quote", "expect_failure", "policy_question"):
+              if req.get(key) is not None:
+                  argv.extend(("--" + key.replace("_", "-"), str(req[key])))
+          for cid in req.get("control_test_ids") or []:
+              argv.extend(("--control-test-id", str(cid)))
+          for opt in req.get("policy_options") or []:
+              argv.extend(("--policy-option", str(opt)))
+          for kind in ("candidate", "variant"):
+              b64 = req.get(f"{kind}_patch_b64")
+              if b64:
+                  p = stage / f"{kind}.patch"
+                  p.write_bytes(base64.b64decode(b64, validate=True))
+                  argv.extend((f"--{kind}-patch", str(p)))
+
+          env = {**os.environ, "TMPDIR": str(engine / ".build" / "tmp")}
+          res = subprocess.run(argv, env=env, capture_output=True, text=True, check=False)
+          (stage / "summary.json").write_text(res.stdout, encoding="utf-8")
+          if res.stderr:
+              sys.stderr.write(res.stderr)
+          raise SystemExit(res.returncode)
+          PY
+
+      - name: Write the Review Card /2 to step summary
+        if: ${{ always() }}
+        continue-on-error: true
+        env:
+          REPLAY_OUTCOME: ${{ steps.replay.outcome }}
+        run: |
+          card="$GITHUB_WORKSPACE/engine/.build/shadow/card.md"
+          if [[ "$REPLAY_OUTCOME" == "success" && -f "$card" ]]; then
+            cat "$card" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Review card withheld: dual V↔MIT verification did not pass (owner_decision: null).' >> "$GITHUB_STEP_SUMMARY"
+          fi

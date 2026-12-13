@@ -1,0 +1,67 @@
+{
+  "prs": [
+    {
+      "id": "repo-pr-101",
+      "eligible": true,
+      "offered": true,
+      "offer_kind": "test_candidate",
+      "disposition": "confirmed_defect",
+      "confirmed_defect": true,
+      "defect_key": "enum-alias-sibling",
+      "attribution": "preexisting_candidate",
+      "human_minutes": 4.0,
+      "card_version": "review_card/2"
+    },
+    {
+      "id": "repo-pr-102",
+      "eligible": true,
+      "offered": true,
+      "offer_kind": "test_candidate",
+      "disposition": "accepted_test",
+      "confirmed_defect": false,
+      "human_minutes": 3.5,
+      "card_version": "review_card/2"
+    },
+    {
+      "id": "repo-pr-103",
+      "eligible": true,
+      "offered": true,
+      "offer_kind": "owner_question",
+      "semantic_status": "unresolved_policy",
+      "disposition": "intended_behavior",
+      "confirmed_defect": false,
+      "human_minutes": 2.0,
+      "card_version": "review_card/2"
+    },
+    {
+      "id": "repo-pr-104",
+      "eligible": true,
+      "offered": true,
+      "offer_kind": "test_candidate",
+      "disposition": "pending",
+      "confirmed_defect": false,
+      "human_minutes": null,
+      "card_version": "review_card/2"
+    },
+    {
+      "id": "repo-pr-105",
+      "eligible": true,
+      "offered": false,
+      "offer_kind": "no_offer",
+      "disposition": "no_offer",
+      "confirmed_defect": false,
+      "human_minutes": 0.5,
+      "card_version": "review_card/2"
+    },
+    {
+      "id": "repo-pr-106",
+      "eligible": false,
+      "offered": false,
+      "offer_kind": "no_offer",
+      "disposition": "no_offer",
+      "exclusion_reason": "ci_red_at_head",
+      "human_minutes": null,
+      "card_version": "review_card/2"
+    }
+  ]
+}

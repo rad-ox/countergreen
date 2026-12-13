@@ -24,7 +24,7 @@ jobs:
       - uses: rad-ox/countergreen@<40-char-sha>
         id: countergreen
         with:
-          version: '0.2.3'
+          version: '0.2.4'
           sha256: '<64-hex-tarball-sha256>'
           # Optional: triage an existing report; this action does not generate it.
           # triage-report: reports/mutation.json

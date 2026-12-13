@@ -187,6 +187,6 @@
   <line x1="24" y1="292" x2="1176" y2="292" stroke="#383B3D" stroke-width="1" />
   <g class="mono" font-size="12">
     <text x="32" y="319" fill="#FB7185" font-weight="600">× GUARD <tspan fill="#9A9891" font-weight="400">/ REJECTS EDITED ORACLE · INVENTORY DROP · STREAM OVER LIMIT</tspan></text>
-    <text x="1168" y="319" text-anchor="end" fill="#58DCC3" font-weight="600">● V == MIT <tspan fill="#9A9891" font-weight="400">/ record/1 + receipt/1</tspan></text>
+    <text x="1168" y="319" text-anchor="end" fill="#58DCC3" font-weight="600">● V == MIT <tspan fill="#9A9891" font-weight="400">/ record/1 + receipt/2</tspan></text>
   </g>
 </svg>

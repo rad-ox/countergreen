@@ -1,5 +1,10 @@
 # S4 external shadow pilot
 
+For maintainer outreach, cohort pre-qualification, complimentary Enterprise OSS
+grant details, and the starter disposition log, see
+[`S4-RECRUITMENT-KIT.md`](S4-RECRUITMENT-KIT.md) and
+[`dispositions.template.json`](dispositions.template.json).
+
 ## Cohort and authority
 
 Recruit maintainers of **2–3 real external repositories** with active PRs and
@@ -16,27 +21,30 @@ mechanical evidence only, not external maintainer participation.
 
 ## Setup and execution
 
-1. Pin a Countergreen revision and use its Free `cg` plus the separate
+1. Pin a Countergreen release version and use its Free `cg` plus the separate
    `verifier/cg_verify.py`. Copy
    [`templates/workflows/countergreen-shadow.yml`](../../templates/workflows/countergreen-shadow.yml)
    to `.github/workflows/` on a trusted branch. Configure
-   `COUNTERGREEN_REPOSITORY` and `COUNTERGREEN_REVISION` as described in the
+   `COUNTERGREEN_REPOSITORY` and `COUNTERGREEN_VERSION` as described in the
    template. Keep `workflow_dispatch`, read-only permissions, and
    `continue-on-error`; never use `pull_request_target` or make it required.
-   Dispatch from the reviewed head and supply the actual PR base as `base_ref`
-   if it differs from `HEAD~1`. Cite the unchanged oracle at that base.
-2. Select a runner from [`examples/runners/`](../../examples/runners), for
-   example `pytest-hermetic.toml`. On the trusted setup branch, the maintainer
-   places the chosen profile under `.countergreen/runners/` and sets
-   `version = 1`, `[replay]`, `repeats`, and `allow_candidate_paths` in the
-   reviewed `.countergreen/config.toml`. Set the runner's command and timeout
-   for that repository. Do not copy unreviewed config from a PR. Install test
-   dependencies before running offline. `cg doctor --json` checks Linux
-   namespace isolation; require `runtime.hermetic_qualified: true`. Before
-   starting the 14-day pilot, maintainers must verify that the repository's
-   chosen runner passes the real suite inside that qualified sandbox. Stop if
-   either check fails. Use disposable, least-privilege environments and do
-   not expose credentials or broad host mounts.
+   The workflow decouples proposer (which can run on macOS or any workstation)
+   from the Linux hermetic `bwrap` prover via a single `witness_request` JSON
+   input — no patches need to be committed to a trusted branch. Cite an
+   unchanged oracle at the actual PR base (`base_ref`).
+2. Run `cg init --repo-root <repo>` (read-only by default) to inspect runners
+   and runtime qualification, then commit reviewed `.countergreen/policy.toml`
+   and `.countergreen/runners/*.toml` on the trusted base branch (or pass the
+   named immutable `--profile starter`). On PR reviews, policy is loaded
+   strictly from the BASE commit: if PR HEAD touches `.countergreen/`,
+   Countergreen abstains fail-closed (symmetric with `source_modified_by_head`).
+   `cg doctor --json` checks Linux namespace isolation; require
+   `runtime.hermetic_qualified: true`. Before day 1, pre-qualify each candidate
+   repository by running `cg intake --json` across its last 30 commits to verify
+   real `callee_consumers` and unchanged BASE oracle density, and confirm the
+   chosen runner passes the real suite inside the qualified sandbox. Stop if
+   either check fails. Use disposable, least-privilege environments and do not
+   expose credentials or broad host mounts.
 3. Use a clean, dedicated clone of each repository with no linked worktrees and
    no concurrent writers. Keep the reviewed manifest, patches and outputs
    outside those clones. Each manifest job represents an eligible PR with a
@@ -93,23 +101,29 @@ mechanical evidence only, not external maintainer participation.
      --manifest pilot/prs.json --out pilot/report.json --cards-dir pilot/cards
    ```
 
-   Use new output filenames. The runner pins refs, requests strict receipts,
-   verifies every emitted record/receipt pair in V and the MIT verifier, and
-   renders cards using the V verifier. Without `--cards-dir` it still renders
-   cards but does not retain them. Exit `1` means a job or post-run cleanliness
-   check failed; keep that report and investigate, rather than counting it as
-   a successful job. Exit `2` means invocation, preflight or report writing
-   failed. Report and card files are not permission to publish repository data.
-   Preserve only approved artifacts.
+   Use new output filenames. The runner pins refs, emits `countergreen.witness/2`
+   CAS bundles (`--dir`), verifies every bundle in parallel across native V and
+   the independent MIT verifier (`V || MIT`), and renders frozen `review_card/2`
+   cards only when `V == MIT` parity holds. Maintainers can record timed
+   dispositions with `cg card --dir <bundle> --pr-id <id> --dispositions <file>`.
+   Without `--cards-dir` it still renders cards but does not retain them. Exit
+   `1` means a job or post-run cleanliness check failed; keep that report and
+   investigate, rather than counting it as a successful job. Exit `2` means
+   invocation, preflight or report writing failed. Report and card files are not
+   permission to publish repository data. Preserve only approved artifacts.
 
 ## Pre-registered S4 → S5 decision
 
-Record one row per eligible PR: proof status and semantic status, whether a
-candidate was offered, the maintainer's single-choice disposition
-(`accepted_test`, `confirmed_defect`, `intended_behavior`, `rejected`, or
-`pending`), elapsed **human** review minutes added by Countergreen (report
-missing times explicitly — never impute them to `0`), and any unauthorized edit
-or merge. Keep **confirmed defects** separate from **test adoption**:
+Record one row per eligible PR (frozen card version: `review_card/2`): proof
+status and semantic status, `offer_kind` (`test_candidate`, `owner_question`, or
+`no_offer`), the maintainer's single-choice disposition (`accepted_test`,
+`confirmed_defect`, `intended_behavior`, `rejected`, or `pending`), elapsed
+**human** review minutes added by Countergreen (measured via `cg card` or logged
+explicitly; report missing times explicitly — never impute them to `0`), and any
+unauthorized edit or merge. Keep **`owner_question` in a separate denominator**
+(`owner_question_prs`, `owner_question_resolved`) so settling an ambiguous policy
+question as `intended_behavior` never penalizes candidate test acceptance
+(`test_offered_prs`). Keep **confirmed defects** separate from **test adoption**:
 deduplicate multiple witnesses of the same underlying defect, report confirmed
 defects per 100 eligible PRs, and break them down by attribution
 (`introduced_candidate`, `preexisting_candidate`, `unknown`).
@@ -146,11 +160,11 @@ Promote only if **all** gates hold:
 |---|---|
 | Independent adoption | At least **2 external maintainers** install without assistance |
 | Eligible reviews | At least **20 PRs**, targeting **30** during the 14-day pilot |
-| Human test acceptance | At least **50%** of distinct offered candidate tests are accepted by maintainers (report with Wilson 95% CI and confirmed defects separately); pending responses remain in the denominator |
-| Added human review time | Median **≤ 5 min/PR** across eligible PRs (report separately for offered PRs and disclose missing times); collect times before making a promotion claim |
+| Human test acceptance | At least **50%** of distinct offered candidate tests (`test_offered_prs`, excluding `owner_question_prs` which are tracked separately) are accepted by maintainers (report with Wilson 95% CI and confirmed defects separately); pending test offers remain in the denominator; **minimum offer floor: ≥ 10 `test_offered_prs`** (below 10, `gate_decision: "extend_pilot_insufficient_offers"` — extend rather than declare pass/fail) |
+| Added human review time | Median **≤ 5 min/PR** across eligible PRs (report separately for offered PRs and disclose missing times); collect times via `cg card` before making a promotion claim |
 | Authority | **0** unauthorized edits or merges |
-| Evidence | **100%** pair coherence, V↔MIT parity, and dual acceptance on every emitted witness pair; eligible no-offer PRs are logged without manufacturing gaps |
+| Evidence | **100%** `countergreen.witness/2` bundle integrity, V↔MIT parity, and dual acceptance on every emitted witness; frozen `review_card/2`; eligible no-offer PRs logged without manufacturing gaps |
 
-No offers means acceptance is unknown, not 100%. Any missing gate freezes S5.
-If acceptance is **below 25%** or there are **zero external repositories after
+No offers (or fewer than **10** `test_offered_prs`) means extend the pilot (`extend_pilot_insufficient_offers`), not pass or fail. Any missing gate freezes S5.
+If acceptance (at `test_offered_prs >= 10`) is **below 25%** or there are **zero external repositories after
 60 days**, keep Countergreen a niche skill and keep S5 frozen.

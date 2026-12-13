@@ -1,0 +1,14 @@
+# Named immutable Countergreen starter profile (MIT).
+# Separate policy from mechanism: pass explicitly via `--profile starter` or `--config`.
+version = 1
+
+[replay]
+repeats = 2
+timeout_ms = 60000
+whitespace_policy = "verbatim"
+require_base_attribution = true
+
+[sandbox]
+profile = "hermetic"
+network_denied = true
+max_output_bytes = 65536

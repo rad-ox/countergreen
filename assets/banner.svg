@@ -91,7 +91,7 @@
   <line x1="904" y1="68" x2="904" y2="132" stroke="#383B3D" stroke-width="1" />
   <g class="mono" transform="translate(920, 79)">
     <text x="0" y="0" font-size="12" font-weight="600" fill="#58DCC3" letter-spacing="0.8">● DUAL VERIFIED (V == MIT)</text>
-    <text x="0" y="20" font-size="12" font-weight="400" fill="#9FB5AD">countergreen.receipt/1</text>
+    <text x="0" y="20" font-size="12" font-weight="400" fill="#9FB5AD">countergreen.receipt/2</text>
     <text x="0" y="40" font-size="12" font-weight="400" fill="#AFAFA7"><tspan fill="#FB7185" font-weight="600">owner_decision: null</tspan> · 0 Edits</text>
   </g>
 

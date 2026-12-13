@@ -18,10 +18,14 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from scripts import review_card
 
 SPEC_DOC = (
     "# Pricing Rules\n\n"
-    "Zero discounts must preserve the original subtotal without falling back to the default rate.\n"
+    "Zero discounts must preserve the original subtotal without falling back to the default rate.\n\n"
+    "Contract accounts may apply custom schedules unless overridden by campaign caps.\n"
 )
 
 BASE_CODE = (
@@ -48,14 +52,24 @@ SUITE_CODE = (
 
 CANDIDATE_CODE = (
     "from pricing import apply_discount\n"
+    "ctrl = apply_discount(100, 25)\n"
     "got = apply_discount(100, 0)\n"
     'print("TAP version 14")\n'
-    'print("1..1")\n'
+    'print("1..2")\n'
+    "if ctrl == 75:\n"
+    '    print("ok 1 - control_rate25")\n'
+    "else:\n"
+    '    print("not ok 1 - control_rate25")\n'
+    '    print(f"# expected 75, got {ctrl}")\n'
     "if got != 100:\n"
-    '    print("not ok 1 - zero discount preserves subtotal")\n'
-    '    print(f"# expected 100, got {got}")\n'
+    '    print("not ok 2 - zero_discount_keeps_subtotal")\n'
+    '    print("  ---")\n'
+    '    print(f"  message: AssertionError: apply_discount(100, 0) == {got}, expected 100")\n'
+    '    print("  ...")\n'
     "    raise SystemExit(1)\n"
-    'print("ok 1 - zero discount preserves subtotal")\n'
+    'print("ok 2 - zero_discount_keeps_subtotal")\n'
+    "if ctrl != 75:\n"
+    "    raise SystemExit(1)\n"
 )
 
 
@@ -88,34 +102,58 @@ def resolve_cg(explicit: Path | None) -> Path:
     )
 
 
-def pick_sandbox_profile(cg: Path, requested: str | None) -> str:
-    if requested:
-        return requested
+def resolve_sandbox_and_python(cg: Path, requested: str | None) -> tuple[str, str, str | None]:
+    """Never silently fall back to local_trusted; fail closed unless explicitly chosen or qualified."""
     res = subprocess.run([str(cg), "doctor", "--json"], text=True, capture_output=True, timeout=15)
+    hermetic_ok = False
     if res.returncode == 0:
         try:
-            doc = json.loads(res.stdout)
-            if (doc.get("runtime") or {}).get("hermetic_qualified") is True:
-                py = Path(sys.executable).resolve()
-                home = Path.home().resolve()
-                if not py.is_relative_to(home):
-                    return "hermetic"
+            hermetic_ok = (json.loads(res.stdout).get("runtime") or {}).get("hermetic_qualified") is True
         except ValueError:
-            pass
-    return "local_trusted"
+            hermetic_ok = False
+    py = Path(sys.executable).resolve()
+    home = Path.home().resolve()
+    if requested == "local_trusted":
+        return "local_trusted", str(py), "Explicit --sandbox-profile local_trusted selected."
+    if hermetic_ok:
+        if not py.is_relative_to(home):
+            return "hermetic", str(py), None
+        sys_py = Path("/usr/bin/python3")
+        if sys_py.is_file() and os.access(sys_py, os.X_OK) and not sys_py.resolve().is_relative_to(home):
+            return (
+                "hermetic",
+                str(sys_py.resolve()),
+                f"Active Python ({py}) lives under $HOME; using {sys_py.resolve()} for hermetic bwrap "
+                f"(for your venv, pass --mount-ro {py.parent}:/opt/venv).",
+            )
+        raise RuntimeError(
+            f"hermetic bwrap is qualified but active Python ({py}) lives under $HOME, which bwrap hides. "
+            f"Pass --mount-ro {py.parent}:/opt/venv or explicitly opt in with --sandbox-profile local_trusted."
+        )
+    if requested == "hermetic":
+        raise RuntimeError("hermetic bwrap is not qualified on this host (`cg doctor --json`).")
+    raise RuntimeError(
+        "hermetic bwrap is not qualified on this host (`cg doctor --json`); refusing silent fallback to "
+        "local_trusted. Re-run with `--sandbox-profile local_trusted` on an owner-authorized host or "
+        "use the decoupled CI prover (`templates/workflows/countergreen-shadow.yml`)."
+    )
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--cg-bin", type=Path, help="path to cg binary (default: bin/cg, .build/cg, or PATH)")
     parser.add_argument("--sandbox-profile", choices=("hermetic", "local_trusted"),
-                        help="replay sandbox profile (auto-detected by default)")
+                        help="replay sandbox profile (hermetic required by default; no silent fallback)")
+    parser.add_argument("--verbose", action="store_true", help="also print raw CI TAP and cg intake brief after L0 card")
     parser.add_argument("--json", action="store_true", help="print only the verified replay JSON summary")
     args = parser.parse_args(argv)
 
     cg = resolve_cg(args.cg_bin)
-    profile = pick_sandbox_profile(cg, args.sandbox_profile)
-    py_exe = sys.executable
+    try:
+        profile, py_exe, sandbox_note = resolve_sandbox_and_python(cg, args.sandbox_profile)
+    except RuntimeError as exc:
+        print(f"cg-demo: {exc}", file=sys.stderr)
+        return 1
 
     with tempfile.TemporaryDirectory(prefix="cg-demo-") as tmp:
         work = Path(tmp).resolve()
@@ -171,6 +209,8 @@ def main(argv=None) -> int:
                 "--env-set", "PYTHONPATH=.",
                 "--candidate-file", f"tests/test_zero_discount.py={cand_src}",
                 "--candidate-cmd", f"{py_exe} -B tests/test_zero_discount.py",
+                "--candidate-summary", "apply_discount(100, 0) returns 90 instead of 100 while CI stays green.",
+                "--control-test-id", "control_rate25",
                 "--expected-source-kind", "doc",
                 "--oracle", "docs/pricing.md:3",
                 "--repeats", "2",
@@ -188,19 +228,21 @@ def main(argv=None) -> int:
             print(json.dumps(summary, indent=2, sort_keys=True))
             return 0
 
-        print("=== 1. Ordinary CI on PR HEAD (False Green) ===")
-        print(suite_run.stdout.strip())
-        print("\n=== 2. Deterministic Intake (`cg intake --as md`) ===")
-        print(intake.stdout.strip())
-        print("\n=== 3. Dual-Verified Counterfactual Review Card (V == MIT) ===")
-        print(card.strip())
+        if sandbox_note:
+            print(f"[sandbox] {sandbox_note}\n")
+        # L0-first: lead directly with the 15-second Review Card punchline!
+        print(review_card.render_terminal_l0(card))
         print(
-            f"\nResult: witness_class={summary['witness_class']} | "
-            f"attribution={summary['attribution']} | "
-            f"verified_parity={summary['verified_parity']} | "
-            f"owner_decision={summary['owner_decision']} | "
-            f"sandbox={profile} | wall={summary['wall_s']}s"
+            f"\n[verified V == MIT · sandbox={profile} · wall={summary['wall_s']}s · "
+            "re-run with --verbose for raw CI TAP and cg intake brief]"
         )
+        if args.verbose:
+            print("\n=== Ordinary CI on PR HEAD (False Green) ===")
+            print(suite_run.stdout.strip())
+            print("\n=== Deterministic Intake (`cg intake --as md`) ===")
+            print(intake.stdout.strip())
+            print("\n=== Full Review Card (L0 + L1 + L2) ===")
+            print(card.strip())
     return 0
 
 

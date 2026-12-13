@@ -11,7 +11,7 @@ version=
 if [ -f "$here/VERSION" ]; then
 	version=$(tr -d ' \t\r\n' < "$here/VERSION")
 fi
-version=${COUNTERGREEN_VERSION:-${version:-0.2.3}}
+version=${COUNTERGREEN_VERSION:-${version:-0.2.4}}
 
 prefix=$HOME/.local
 skills_dir=$HOME/.copilot/skills
@@ -172,7 +172,7 @@ if [ "$dry" = 1 ]; then
 	printf '  [dry-run] sync Open Integration Surface (SKILL.md, action.yml, community docs, docs/, verifier/, scripts/, schemas/, references/, examples/, templates/, assets/) -> %s\n' "$share_dir"
 else
 	rm -rf "$share_dir" && mkdir -p "$share_dir"
-	for item in LICENSE LICENSE-BINARY VERSION README.md EDITIONS.md SKILL.md install.sh action.yml \
+	for item in LICENSE LICENSE-BINARY VERSION README.md EDITIONS.md SKILL.md skills install.sh action.yml \
 		assets references schemas examples templates verifier scripts docs evals; do
 		if [ -e "$src_dir/$item" ]; then
 			cp -R "$src_dir/$item" "$share_dir/$item"
@@ -191,10 +191,14 @@ else
 fi
 
 if [ "$with_skill" = 1 ]; then
+	skill_target=$share_dir
+	if [ -f "$share_dir/skills/countergreen/SKILL.md" ]; then
+		skill_target="$share_dir/skills/countergreen"
+	fi
 	run mkdir -p "$skills_dir"
-	run ln -sfn "$share_dir" "$skills_dir/countergreen"
+	run ln -sfn "$skill_target" "$skills_dir/countergreen"
 	if [ -d "$HOME/.agents/skills" ] && [ "$skills_dir" != "$HOME/.agents/skills" ]; then
-		run ln -sfn "$share_dir" "$HOME/.agents/skills/countergreen"
+		run ln -sfn "$skill_target" "$HOME/.agents/skills/countergreen"
 	fi
 fi
 

@@ -1,0 +1,274 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "countergreen.record/1",
+  "oneOf": [
+    { "$ref": "#/$defs/witnessReplay" },
+    { "$ref": "#/$defs/strykerTriage" },
+    { "$ref": "#/$defs/budgetPlan" }
+  ],
+  "$defs": {
+    "nullableString": { "type": ["string", "null"] },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "command": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "nonnegativeInteger": { "type": "integer", "minimum": 0 },
+    "countsByStatus": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/nonnegativeInteger" }
+    },
+    "common": {
+      "type": "object",
+      "required": ["schema", "record_kind", "completion_state", "owner_decision", "disposition", "errors"],
+      "properties": {
+        "schema": { "const": "countergreen.record/1" },
+        "record_kind": { "enum": ["witness_replay", "stryker_triage", "budget_plan"] },
+        "completion_state": { "enum": ["completed", "partial", "failed", "safely_aborted"] },
+        "owner_decision": { "type": "null" },
+        "disposition": { "enum": ["ephemeral", "generated"] },
+        "errors": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "runSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "passed", "failed", "timed_out", "consistent", "exit_codes", "duration_ms", "output_tail"],
+      "properties": {
+        "total": { "$ref": "#/$defs/nonnegativeInteger" },
+        "passed": { "$ref": "#/$defs/nonnegativeInteger" },
+        "failed": { "$ref": "#/$defs/nonnegativeInteger" },
+        "timed_out": { "$ref": "#/$defs/nonnegativeInteger" },
+        "consistent": { "type": "boolean" },
+        "exit_codes": { "type": "array", "items": { "type": "integer" } },
+        "duration_ms": { "type": "array", "items": { "type": "number" } },
+        "output_tail": { "type": "string" }
+      }
+    },
+    "nullableRunSummary": {
+      "anyOf": [{ "$ref": "#/$defs/runSummary" }, { "type": "null" }]
+    },
+    "witnessReplay": {
+      "$ref": "#/$defs/common",
+      "unevaluatedProperties": false,
+      "required": ["revs", "variant", "test_cmd", "candidate", "expected_source", "repeats", "runs", "witness_class", "reason", "policy_question"],
+      "properties": {
+        "record_kind": { "const": "witness_replay" },
+        "revs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["base", "head"],
+          "properties": {
+            "base": { "$ref": "#/$defs/nullableString" },
+            "head": { "$ref": "#/$defs/nullableString" }
+          }
+        },
+        "variant": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["present", "patch_sha256", "summary", "touched_paths"],
+          "properties": {
+            "present": { "type": "boolean" },
+            "patch_sha256": { "$ref": "#/$defs/nullableString" },
+            "summary": { "$ref": "#/$defs/nullableString" },
+            "touched_paths": { "$ref": "#/$defs/strings" }
+          }
+        },
+        "test_cmd": { "$ref": "#/$defs/command" },
+        "candidate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cmd", "patch_sha256", "summary", "touched_paths"],
+          "properties": {
+            "cmd": {
+              "anyOf": [{ "$ref": "#/$defs/strings" }, { "type": "null" }]
+            },
+            "patch_sha256": { "$ref": "#/$defs/nullableString" },
+            "summary": { "$ref": "#/$defs/nullableString" },
+            "touched_paths": { "$ref": "#/$defs/strings" }
+          }
+        },
+        "expected_source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "ref", "quote", "quote_verified"],
+          "properties": {
+            "kind": { "enum": ["spec", "doc", "reference_impl", "fixture", "metamorphic", "owner_question", "characterization"] },
+            "ref": { "$ref": "#/$defs/nullableString" },
+            "quote": { "$ref": "#/$defs/nullableString" },
+            "quote_verified": { "type": ["boolean", "null"] }
+          }
+        },
+        "repeats": { "type": "integer", "minimum": 1 },
+        "runs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["suite_on_head", "suite_on_variant", "candidate_on_head", "candidate_on_variant"],
+          "properties": {
+            "suite_on_head": { "$ref": "#/$defs/runSummary" },
+            "suite_on_variant": { "$ref": "#/$defs/nullableRunSummary" },
+            "candidate_on_head": { "$ref": "#/$defs/nullableRunSummary" },
+            "candidate_on_variant": { "$ref": "#/$defs/nullableRunSummary" }
+          }
+        },
+        "witness_class": {
+          "enum": ["gap_witness", "defect_witness", "unresolved_policy", "variant_already_caught", "candidate_non_discriminating", "invalid_oracle", "inconclusive"]
+        },
+        "reason": { "type": "string" },
+        "policy_question": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["question", "options"],
+          "properties": {
+            "question": { "type": "string" },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["label", "acceptance_criterion"],
+                "properties": {
+                  "label": { "type": "string" },
+                  "acceptance_criterion": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "strykerTriage": {
+      "$ref": "#/$defs/common",
+      "unevaluatedProperties": false,
+      "required": ["report_path", "report_sha256", "schema_version_detected", "repo_rev", "report_rev", "usable_for_pr", "stale", "staleness_reasons", "provenance", "raw_counts", "filtered_counts", "mutants"],
+      "properties": {
+        "record_kind": { "const": "stryker_triage" },
+        "report_path": { "type": "string" },
+        "report_sha256": { "type": "string" },
+        "schema_version_detected": { "type": "string" },
+        "repo_rev": { "$ref": "#/$defs/nullableString" },
+        "report_rev": { "$ref": "#/$defs/nullableString" },
+        "usable_for_pr": { "type": "boolean" },
+        "stale": { "type": "boolean" },
+        "staleness_reasons": { "$ref": "#/$defs/strings" },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sources_checked", "test_files_checked", "revision_checked", "scope_files_missing_from_report"],
+          "properties": {
+            "sources_checked": { "$ref": "#/$defs/nonnegativeInteger" },
+            "test_files_checked": { "$ref": "#/$defs/nonnegativeInteger" },
+            "revision_checked": { "type": "boolean" },
+            "scope_files_missing_from_report": { "$ref": "#/$defs/strings" }
+          }
+        },
+        "raw_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["total", "by_status"],
+          "properties": {
+            "total": { "type": "integer" },
+            "by_status": { "$ref": "#/$defs/countsByStatus" }
+          }
+        },
+        "filtered_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["total", "actionable", "by_status"],
+          "properties": {
+            "total": { "type": "integer" },
+            "actionable": { "type": "integer" },
+            "by_status": { "$ref": "#/$defs/countsByStatus" }
+          }
+        },
+        "mutants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "file", "mutator", "status", "start_line", "end_line", "replacement", "snippet", "stale", "actionable"],
+            "properties": {
+              "id": { "type": "string" },
+              "file": { "type": "string" },
+              "mutator": { "type": "string" },
+              "status": { "type": "string" },
+              "start_line": { "type": "integer" },
+              "end_line": { "type": "integer" },
+              "replacement": { "$ref": "#/$defs/nullableString" },
+              "snippet": { "type": "string" },
+              "stale": { "type": "boolean" },
+              "actionable": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "risk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["risk_id", "priority"],
+      "properties": {
+        "risk_id": { "type": "string" },
+        "priority": { "enum": ["P1", "P2", "P3"] }
+      }
+    },
+    "budgetPlan": {
+      "$ref": "#/$defs/common",
+      "unevaluatedProperties": false,
+      "required": ["mode", "budget", "selection_method", "exact_limit", "selected", "excluded", "uncovered_risks", "totals"],
+      "properties": {
+        "record_kind": { "const": "budget_plan" },
+        "mode": { "const": "additions_only" },
+        "budget": { "type": "number", "minimum": 0 },
+        "selection_method": { "enum": ["exact", "greedy_heuristic"] },
+        "exact_limit": { "type": "integer", "minimum": 1 },
+        "selected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "cost", "cost_basis", "covers"],
+            "properties": {
+              "id": { "type": "string" },
+              "cost": { "type": "number" },
+              "cost_basis": { "enum": ["measured", "estimated"] },
+              "covers": { "type": "array", "items": { "$ref": "#/$defs/risk" } }
+            }
+          }
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "reason", "baseline_status"],
+            "properties": {
+              "id": { "type": "string" },
+              "reason": { "type": "string" },
+              "baseline_status": { "type": "string" }
+            }
+          }
+        },
+        "uncovered_risks": { "type": "array", "items": { "$ref": "#/$defs/risk" } },
+        "totals": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["selected_count", "total_cost", "measured_cost", "estimated_cost", "covered_p1", "covered_p2", "covered_p3", "total_p1", "total_p2", "total_p3"],
+          "properties": {
+            "selected_count": { "type": "integer" },
+            "total_cost": { "type": "number" },
+            "measured_cost": { "type": "number" },
+            "estimated_cost": { "type": "number" },
+            "covered_p1": { "type": "integer" },
+            "covered_p2": { "type": "integer" },
+            "covered_p3": { "type": "integer" },
+            "total_p1": { "type": "integer" },
+            "total_p2": { "type": "integer" },
+            "total_p3": { "type": "integer" }
+          }
+        }
+      }
+    }
+  }
+}

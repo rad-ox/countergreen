@@ -10,7 +10,7 @@ Independent expected source: `docs/catalog.md` at `39a523b` says “A lookup ret
 
 Include the candidate below only on explicit reviewer request when the target repository uses DRIFT. Otherwise return the standalone review unchanged. The candidate is review text only: COUNTERGREEN never installs a binding or writes under `.drift/` or `.drift-work/`.
 
-If requested and available, a verified native pair (`countergreen.record/1` + `countergreen.receipt/1`) or a reference to the optional, proposed downstream `evidence/1` envelope may accompany the note. Neither is a DRIFT observation or proof event.
+If requested and available, a verified native pair (`countergreen.record/1` + `countergreen.receipt/2`) or a reference to the optional, proposed downstream `evidence/1` envelope may accompany the note. Neither is a DRIFT observation or proof event.
 
 For `unresolved_policy`, omit the `[cases.<id>]` snippet and any outcome-asserting test stub. Offer only the owner question, concrete alternatives, and acceptance criteria.
 

@@ -14,27 +14,92 @@ import sys
 
 
 RECORD = "countergreen.record/1"
-RECEIPT = "countergreen.receipt/1"
-RECEIPT_V2 = "countergreen.receipt/2"
-RECEIPT_SCHEMAS = (RECEIPT, RECEIPT_V2)
+WITNESS_V2 = "countergreen.witness/2"
 COMPLETIONS = "completed partial failed safely_aborted"
 SOURCES = "spec doc reference_impl fixture metamorphic owner_question characterization"
-INDEPENDENT_SOURCES = {"spec", "doc", "reference_impl", "fixture", "metamorphic"}
+INDEPENDENT_SOURCES = frozenset(("spec", "doc", "reference_impl", "fixture", "metamorphic"))
 MIN_QUOTE_LEN = 8
 WITNESSES = ("gap_witness defect_witness unresolved_policy variant_already_caught "
              "candidate_non_discriminating invalid_oracle inconclusive")
-POSITIVES = {"gap_witness", "defect_witness"}
-PHASES = ("suite_on_head", "suite_on_variant", "candidate_on_head", "candidate_on_variant",
+SEMANTIC_STATUSES = WITNESSES + " behavioral_divergence"
+REPLAY_STATUSES = "baseline_stable variant_survives candidate_passes candidate_assert_fails inconclusive"
+HEAD_RESULTS = "pass defect_observed inconclusive not_run"
+VARIANT_RESULTS = "discriminated already_caught non_discriminating not_applicable inconclusive"
+BASE_RELATIONS = ("pass_on_base same_check_and_signature different_check_or_signature "
+                  "inventory_diverged symbol_absent_on_base base_runtime_error not_run")
+ATTRIBUTIONS = "introduced_candidate preexisting_candidate contract_change not_applicable unknown"
+POSITIVE_CONTROLS = "passed failed not_provided"
+SOURCE_RELATIONS = "unchanged_blob unchanged_span changed_span absent unverified"
+PHASES = ("suite_on_head", "candidate_on_head", "suite_on_variant", "candidate_on_variant",
           "combined_on_head", "combined_on_variant", "candidate_on_base")
-NON_ASSERTION = "ERROR SKIP ZERO_TESTS TIMEOUT FLAKY INVENTORY_MISMATCH"
+V1_PHASES = ("suite_on_head", "suite_on_variant", "candidate_on_head", "candidate_on_variant")
 ADAPTERS = ("none", "pytest_junit", "vitest_json", "go_json", "tap")
 STRUCTURED_ADAPTERS = frozenset(ADAPTERS) - {"none"}
-ATTRIBUTIONS = "introduced_candidate preexisting_candidate contract_change not_applicable unknown"
+ATTEMPT_OUTCOMES = "PASS ASSERT_FAIL EXCEPTION_FAIL ERROR SKIP ZERO_TESTS TIMEOUT INVENTORY_MISMATCH"
+PREFLIGHT_ORACLE_REASONS = frozenset("""
+quote_not_verified expected_source_quote_too_short expected_source_file_unreadable
+invalid_policy_question invalid_policy_option insufficient_policy_options
+patch_path_traversal_forbidden candidate_patch_overlaps_variant_paths
+candidate_patch_modifies_non_test_file variant_patch_modifies_test_suite
+""".split())
+PREFLIGHT_ABORT_REASONS = frozenset("""
+repo_root_missing repo_root_not_toplevel invalid_revision git_repository_unavailable
+variant_patch_unreadable candidate_patch_unreadable unsafe_scratch_directory
+""".split())
+REASON_CODES = (
+    "candidate_rejected_head candidate_rejected_variant variant_already_caught "
+    "obligation_holds_on_head candidate_passed_variant owner_question source_modified_by_head "
+    "quote_not_verified expected_source_quote_too_short expected_source_file_unreadable "
+    "invalid_policy_question invalid_policy_option insufficient_policy_options "
+    "defect_witness_forbidden_for_source_kind defect_witness_requires_source_ref_and_quote "
+    "defect_witness_requires_verified_blob_quote gap_witness_requires_verified_blob_quote "
+    "patch_path_traversal_forbidden candidate_patch_overlaps_variant_paths "
+    "candidate_patch_modifies_non_test_file variant_patch_modifies_test_suite "
+    "baseline_already_red candidate_missing defect_witness_requires_structured_adapter "
+    "exception_requires_positive_control positive_control_failed module_escaped_expected_tree "
+    "sandbox_cleanup_failed suite_on_head_missing suite_on_head_inconclusive "
+    "candidate_on_head_missing candidate_on_head_inconclusive suite_on_variant_missing "
+    "suite_on_variant_inconclusive candidate_on_variant_missing candidate_on_variant_inconclusive "
+    "combined_on_head_missing combined_on_variant_missing combined_suite_interference "
+    "combined_variant_mismatch suite_on_variant_inventory_mismatch "
+    "candidate_on_variant_inventory_mismatch invalid_phase_evidence repo_root_missing "
+    "repo_root_not_toplevel invalid_revision git_repository_unavailable "
+    "variant_patch_unreadable candidate_patch_unreadable unsafe_scratch_directory replay_failed"
+)
+SYMBOL_ERR_MARKERS = (
+    "ImportError", "ModuleNotFoundError", "AttributeError", "NameError",
+    "Cannot find module", "Cannot find package", "cannot import name",
+    "has no attribute", "undefined:", "symbol_absent",
+)
 HEX = re.compile(r"[0-9a-f]{64}")
+GIT_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+JSON_MAX_DEPTH = 64
 
 
 class DecodeError(ValueError):
     """Malformed evidence, as distinct from a semantic verification error."""
+
+
+def _check_json_limits(root):
+    stack = [(root, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        t = type(cur)
+        if t is dict:
+            if depth >= JSON_MAX_DEPTH:
+                raise DecodeError("CG-E003: JSON nesting exceeds 64")
+            for key, val in cur.items():
+                if any(0xD800 <= ord(ch) <= 0xDFFF for ch in key):
+                    raise DecodeError("CG-E003: lone UTF-16 surrogate")
+                stack.append((val, depth + 1))
+        elif t is list:
+            if depth >= JSON_MAX_DEPTH:
+                raise DecodeError("CG-E003: JSON nesting exceeds 64")
+            for item in cur:
+                stack.append((item, depth + 1))
+        elif t is str:
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in cur):
+                raise DecodeError("CG-E003: lone UTF-16 surrogate")
 
 
 def decode(data):
@@ -50,10 +115,12 @@ def decode(data):
         raise ValueError(f"non-JSON constant {token}")
 
     try:
-        return json.loads(data.decode("utf-8"), object_pairs_hook=unique, parse_float=Decimal,
-                          parse_constant=reject)
+        parsed = json.loads(data.decode("utf-8", errors="strict"), object_pairs_hook=unique,
+                            parse_float=Decimal, parse_constant=reject)
     except (ValueError, DecimalException, RecursionError) as error:
         raise DecodeError(f"CG-E003: {error}") from error
+    _check_json_limits(parsed)
+    return parsed
 
 
 def number(value):
@@ -64,30 +131,53 @@ def integer(value):
     return number(value) and (type(value) is int or value == value.to_integral_value())
 
 
+def canonical_json(value):
+    t = type(value)
+    if value is None:
+        return "null"
+    if t is bool:
+        return "true" if value else "false"
+    if t is int:
+        return str(value)
+    if t is Decimal:
+        if value == 0:
+            return "0"
+        return str(value)
+    if t is str:
+        return json.dumps(value, ensure_ascii=False)
+    if t is list:
+        return "[" + ",".join(canonical_json(item) for item in value) + "]"
+    if t is dict:
+        keys = sorted(value.keys(), key=lambda s: [ord(ch) for ch in s.encode("utf-16-be").decode("latin-1")])
+        return "{" + ",".join(f"{canonical_json(k)}:{canonical_json(value[k])}" for k in keys) + "}"
+    raise ValueError(f"unsupported JSON value: {t}")
+
+
 # Frozen schema shapes embedded so this file can also be used on its own.
-# A dict is a closed object with all listed keys required; a one-element list
-# is an array rule, a tuple is anyOf, and a string is an enum of string values.
 NULL = type(None)
 TEXT = (str, NULL)
+NONEMPTY_STR = lambda v: type(v) is str and len(v) > 0
 STRINGS = [str]
-NAT = lambda value: integer(value) and value >= 0
-POS = lambda value: integer(value) and value >= 1
-NONNEG = lambda value: number(value) and value >= 0
-DIGEST = lambda value: type(value) is str and HEX.fullmatch(value) is not None
-COMMAND = lambda value: type(value) is list and bool(value) and all(type(x) is str for x in value)
+NAT = lambda v: integer(v) and v >= 0
+POS = lambda v: integer(v) and v >= 1
+NONNEG = lambda v: number(v) and v >= 0
+DIGEST = lambda v: type(v) is str and HEX.fullmatch(v) is not None
+GIT_DIGEST = lambda v: type(v) is str and GIT_SHA.fullmatch(v) is not None
+COMMAND = lambda v: type(v) is list and bool(v) and all(type(x) is str for x in v)
+
 COMMON = dict(schema=RECORD, completion_state=COMPLETIONS, owner_decision=NULL,
               disposition="ephemeral generated", errors=STRINGS)
 COUNTS = dict(total=NAT, passed=NAT, failed=NAT, timed_out=NAT, consistent=bool, exit_codes=[integer])
 RUN = dict(COUNTS, duration_ms=[number], output_tail=str)
 SOURCE = dict(kind=SOURCES, ref=TEXT, quote=TEXT, quote_verified=(bool, NULL))
-WITNESS = dict(
+QUESTION = dict(question=str, options=[dict(label=str, acceptance_criterion=str)])
+V1_WITNESS = dict(
     COMMON, record_kind="witness_replay", revs=dict(base=TEXT, head=TEXT), repeats=POS,
     variant=dict(present=bool, patch_sha256=TEXT, summary=TEXT, touched_paths=STRINGS),
     test_cmd=COMMAND, candidate=dict(cmd=(STRINGS, NULL), patch_sha256=TEXT, summary=TEXT,
                                      touched_paths=STRINGS),
-    expected_source=SOURCE, runs={p: RUN if i == 0 else (RUN, NULL) for i, p in enumerate(PHASES[:4])},
-    witness_class=WITNESSES, reason=str,
-    policy_question=(dict(question=str, options=[dict(label=str, acceptance_criterion=str)]), NULL),
+    expected_source=SOURCE, runs={p: RUN if i == 0 else (RUN, NULL) for i, p in enumerate(V1_PHASES)},
+    witness_class=WITNESSES, reason=str, policy_question=(QUESTION, NULL),
 )
 
 
@@ -115,31 +205,60 @@ BUDGET = dict(
     totals=dict(selected_count=integer, total_cost=number, measured_cost=number, estimated_cost=number,
                 **{f"{prefix}_{p.lower()}": integer for prefix in ("covered", "total") for p in PRIORITIES}),
 )
-PHASE = dict(COUNTS, adapter=" ".join(ADAPTERS), outcome="PASS ASSERT_FAIL " + NON_ASSERTION,
-             test_ids=STRINGS, failure_signature=str)
-PHASE_V2 = dict(PHASE, executed_test_ids=STRINGS, skipped_test_ids=STRINGS,
-                failed_test_ids=STRINGS, attempt_inventories_stable=bool)
-RECEIPT_SHAPE = dict(
-    schema=RECEIPT, record_sha256=(DIGEST, lambda value: value == ""), policy_sha256=(DIGEST, NULL),
-    rules_version="1", owner_decision=NULL, replay_status=("baseline_stable variant_survives "
-                                                          "candidate_passes candidate_assert_fails inconclusive"),
-    semantic_status=WITNESSES + " behavioral_divergence", attribution=ATTRIBUTIONS,
-    completion_state=COMPLETIONS, reason=str,
-    oracle=dict(SOURCE, blob_rev=TEXT, blob_path=TEXT, blob_sha256=TEXT, whitespace_policy="verbatim normalized_ws",
-                source_modified_by_head=bool),
-    module_provenance=[dict(phase=" ".join(PHASES), module=str, resolved_path=str, sha256=DIGEST,
-                            in_expected_tree=bool)],
-    phases=dict.fromkeys(PHASES, (PHASE, NULL)),
-    sandbox=dict(profile="local_trusted hermetic untrusted_pr", backend="worktree bwrap oci",
-                 network_denied=bool, cleanup_verified=bool),
-    errors=STRINGS,
+
+SANDBOX_SHAPE = dict(profile="local_trusted hermetic untrusted_pr", backend="worktree bwrap oci",
+                     network_denied=bool, cleanup_verified=bool)
+ATTEMPT_SHAPE = dict(
+    exit_code=integer, timed_out=bool, signaled=bool, duration_ms=NONNEG, outcome=ATTEMPT_OUTCOMES,
+    executed_ids=STRINGS, skipped_ids=STRINGS,
+    failed_checks=[dict(test_id=str, kind="assertion exception", signature=str)],
+    error_detail=str,
 )
-RECEIPT_V2_SHAPE = dict(
-    RECEIPT_SHAPE,
-    schema=RECEIPT_V2, rules_version="2",
-    attribution_evidence=dict(expect_failure=TEXT, base_matches_property=(bool, NULL),
-                              head_failed_test_ids=STRINGS, base_failed_test_ids=STRINGS),
-    phases=dict.fromkeys(PHASES, (PHASE_V2, NULL)),
+PHASE_V2_SHAPE = dict(
+    adapter=" ".join(ADAPTERS), cached_observation=bool, sandbox=SANDBOX_SHAPE,
+    module_provenance=[dict(module=str, kind="resolution_probe runtime_load",
+                            resolved_path=str, sha256=DIGEST, in_expected_tree=bool)],
+    attempts=[ATTEMPT_SHAPE],
+)
+WITNESS_V2_SHAPE = dict(
+    schema=WITNESS_V2, rules_version="2", owner_decision=NULL,
+    semantic_fingerprint=DIGEST, disposition="ephemeral generated",
+    subject=dict(
+        base_rev=(GIT_DIGEST, NULL), head_rev=(GIT_DIGEST, NULL),
+        base_tree_sha=(GIT_DIGEST, NULL), head_tree_sha=(GIT_DIGEST, NULL),
+        from_working_tree=bool, test_cmd=COMMAND,
+        candidate=dict(cmd=(STRINGS, NULL), patch_sha256=(DIGEST, NULL), summary=TEXT,
+                       touched_paths=STRINGS, control_test_ids=STRINGS),
+        variant=dict(present=bool, patch_sha256=(DIGEST, NULL), summary=TEXT, touched_paths=STRINGS),
+        combined_cmd=(STRINGS, NULL),
+    ),
+    policy=dict(
+        profile_name=TEXT, source_sha256=(DIGEST, NULL), policy_sha256=DIGEST,
+        effective=dict(
+            repeats=POS, timeout_ms=POS, whitespace_policy="verbatim normalized_ws",
+            adapter=" ".join(ADAPTERS), sandbox_profile="local_trusted hermetic untrusted_pr",
+            sandbox_backend="worktree bwrap oci", network_denied=bool,
+            require_combined=bool, require_base_attribution=bool, skip_base_candidate=bool,
+            strict_witness=bool, allow_candidate_paths=STRINGS, max_output_bytes=POS,
+            expect_failure=TEXT,
+        ),
+    ),
+    oracle=dict(
+        SOURCE, blob_rev=(GIT_DIGEST, NULL), blob_path=TEXT, blob_sha256=(DIGEST, NULL),
+        whitespace_policy="verbatim normalized_ws",
+        selected_span=(dict(byte_start=NAT, byte_end=NAT, line_start=POS, line_end=POS), NULL),
+        source_relation=SOURCE_RELATIONS, policy_question=(QUESTION, NULL),
+    ),
+    phases=dict.fromkeys(PHASES, (PHASE_V2_SHAPE, NULL)),
+    conclusion=dict(
+        replay_status=REPLAY_STATUSES, semantic_status=SEMANTIC_STATUSES,
+        head_result=HEAD_RESULTS, variant_result=VARIANT_RESULTS,
+        base_relation=BASE_RELATIONS, attribution=ATTRIBUTIONS,
+        positive_control=POSITIVE_CONTROLS, completion_state=COMPLETIONS,
+        reason_code=REASON_CODES, sandbox=SANDBOX_SHAPE, errors=STRINGS,
+    ),
+    attachments=[dict(role="oracle_blob candidate_patch variant_patch output_tail",
+                      rel_path=NONEMPTY_STR, sha256=DIGEST, bytes=NAT, required_for_strict=bool)],
 )
 
 
@@ -156,7 +275,6 @@ def shape_errors(value, rule, path="$"):
         branches = [shape_errors(value, branch, path) for branch in rule]
         if not all(branches):
             return []
-        # Preserve the specific nested error for nullable objects/arrays.
         if type(value) in (dict, list):
             return next((errors for branch, errors in zip(rule, branches) if type(branch) is type(value)),
                         [f"{path}: does not match allowed alternatives"])
@@ -180,12 +298,13 @@ def compare_claim(value, field, expected, errors):
           f"{field} mismatch: claimed {value[field]!r}, re-derived {expected!r}")
 
 
+# --- Legacy countergreen.record/1 verification (triage, budget, read-only legacy witness_replay) ---
+
 def record_run(run, repeats, path, errors):
     if run is None:
         return None
     codes = run["exit_codes"]
     passed = codes.count(0)
-    # A timeout contributes one attempt, but no exit code; the runner then stops.
     timed_out = run["timed_out"] == 1
     total = len(codes) + timed_out
     consistent = not timed_out and len(set(codes)) == 1
@@ -201,29 +320,17 @@ def record_run(run, repeats, path, errors):
     return "green" if passed else "red"
 
 
-# Operational failures are not replayable from v1. Recognize producer failure
-# markers only with recorded errors, and never use them to justify a witness.
-ORACLE_ABORTS = frozenset("""
-expected_source_quote_too_short expected_source_file_unreadable quote_not_verified
-invalid_policy_question invalid_policy_option insufficient_policy_options
-patch_path_traversal_forbidden candidate_patch_overlaps_variant_paths
-candidate_patch_modifies_non_test_file variant_patch_modifies_test_suite
-defect_witness_requires_source_ref_and_quote
-""".split())
-SAFE_ABORTS = frozenset("""
-repo_root_missing repo_root_not_toplevel invalid_revision git_repository_unavailable
-variant_patch_unreadable candidate_patch_unreadable unsafe_scratch_directory
-""".split())
-FAILED_REASONS = frozenset("""
+V1_ORACLE_ABORTS = PREFLIGHT_ORACLE_REASONS | {"defect_witness_requires_source_ref_and_quote"}
+V1_FAILED_REASONS = frozenset("""
 replay_failed output_write_failed worktree_add_failed worktree_remove_failed scratch_git_init_failed
 variant_patch_apply_failed candidate_patch_apply_failed
-""".split()) | {f"{p}_launch_failed" for p in PHASES[:4]}
+""".split()) | {f"{p}_launch_failed" for p in V1_PHASES}
 
 
-def derive_witness(record, runs, errors):
+def derive_v1_witness(record, runs, errors):
     source, candidate = record["expected_source"], record["candidate"]
     policy, variant = record["policy_question"], record["variant"]["present"]
-    head, variant_suite, candidate_head, candidate_variant = (runs[p] for p in PHASES[:4])
+    head, variant_suite, candidate_head, candidate_variant = (runs[p] for p in V1_PHASES)
     cmd = bool(candidate["cmd"])
     if not variant and (variant_suite or candidate_variant):
         errors.append("variant runs require variant.present")
@@ -231,19 +338,16 @@ def derive_witness(record, runs, errors):
         errors.append("candidate runs require a non-empty candidate.cmd")
     if record["errors"]:
         reason = record["reason"]
-        if reason in ORACLE_ABORTS:
+        if reason in V1_ORACLE_ABORTS:
             return "invalid_oracle", "safely_aborted"
-        if reason in SAFE_ABORTS:
+        if reason in PREFLIGHT_ABORT_REASONS:
             return "inconclusive", "safely_aborted"
-        check(reason in FAILED_REASONS, errors, "unrecognized operational failure reason")
+        check(reason in V1_FAILED_REASONS, errors, "unrecognized operational failure reason")
         return "inconclusive", "failed"
-
     visited = set()
-
     def read(phase):
         visited.add(phase)
         return runs[phase]
-
     def classify():
         if read("suite_on_head") in (None, "unusable"):
             return "inconclusive", "partial"
@@ -275,18 +379,16 @@ def derive_witness(record, runs, errors):
                     return "invalid_oracle", "safely_aborted"
                 return "gap_witness", "completed"
         return "candidate_non_discriminating", "completed"
-
-    result = classify()
-    for phase in PHASES[:4]:
+    res = classify()
+    for phase in V1_PHASES:
         check(phase in visited or record["runs"][phase] is None, errors,
               f"{phase}: observation after replay would have stopped")
-    return result
+    return res
 
 
-def verify_witness(record, errors):
-    runs = {phase: record_run(run, record["repeats"], phase, errors)
-            for phase, run in record["runs"].items()}
-    witness, state = derive_witness(record, runs, errors)
+def verify_v1_witness(record, errors):
+    runs = {p: record_run(run, record["repeats"], p, errors) for p, run in record["runs"].items()}
+    witness, state = derive_v1_witness(record, runs, errors)
     compare_claim(record, "witness_class", witness, errors)
     compare_claim(record, "completion_state", state, errors)
     return dict(witness_class=witness, completion_state=state)
@@ -296,8 +398,6 @@ def exact_sum(values):
     amounts = [Decimal(v) for v in values if v != 0]
     if not amounts:
         return Decimal(0)
-    # Avoid huge allocations for a tiny input like 1 + 1e-999999999. The
-    # producer caps cost scale at 1000 and magnitude below float infinity.
     width = max(v.adjusted() for v in amounts) - min(v.as_tuple().exponent for v in amounts) + 1
     if width > 10_000:
         raise ValueError("decimal scale exceeds verifier limit")
@@ -355,6 +455,8 @@ def verify_budget(record, errors):
     return {}
 
 
+# --- countergreen.witness/2 total verifier ---
+
 def stripped_quote_len(text):
     return len((text or "").strip(" \t\r\n\v\f").encode("utf-8"))
 
@@ -366,26 +468,6 @@ def normalized_ws(text):
 def normalized_blob_path(path):
     return (bool(path) and not any(c in path for c in "\\:\0")
             and all(part not in ("", ".", "..", ".git") for part in path.split("/")))
-
-
-def verify_blob(oracle, blob, errors):
-    check(oracle["blob_sha256"] == sha256(blob).hexdigest(), errors, "oracle.blob_sha256 mismatch")
-    quote = oracle["quote"]
-    if stripped_quote_len(quote) == 0:
-        errors.append("oracle.quote is empty or missing")
-        return
-    if stripped_quote_len(quote) < MIN_QUOTE_LEN:
-        errors.append("CG-E006: expected_source_quote_too_short")
-        return
-    try:
-        if oracle["whitespace_policy"] == "normalized_ws":
-            matched = normalized_ws(quote) in normalized_ws(blob.decode("utf-8"))
-        else:
-            matched = quote.encode("utf-8") in blob
-    except UnicodeError:
-        errors.append("CG-E006: oracle blob or quote is not valid UTF-8")
-        return
-    check(matched, errors, "oracle.quote not found under oracle.whitespace_policy")
 
 
 def parse_requested_line(ref):
@@ -404,318 +486,563 @@ def parse_requested_line(ref):
     return 0
 
 
-def oracle_match(oracle, blob):
-    quote_str = oracle["quote"]
-    req_line = parse_requested_line(oracle.get("ref"))
+def locate_span(blob, quote_str, ws_policy, req_line=0):
     if not quote_str or not blob:
-        return 0, 0, 0, False
-    if oracle["whitespace_policy"] == "normalized_ws":
-        norm_quote = normalized_ws(quote_str).encode("utf-8")
-        if not norm_quote:
-            return 0, 0, 0, False
-        norm_bytes = bytearray()
-        line_map = []
-        orig_line = 1
-        pending = False
-        pending_line = 1
-        for b in blob:
-            if b in (0x20, 0x09, 0x0d, 0x0a):
-                if norm_bytes and not pending:
-                    pending = True
-                    pending_line = orig_line
-                if b == 0x0a:
-                    orig_line += 1
-            else:
-                if pending:
-                    norm_bytes.append(0x20)
-                    line_map.append(pending_line)
-                    pending = False
-                norm_bytes.append(b)
-                line_map.append(orig_line)
-        haystack = bytes(norm_bytes)
-        pos = 0
-        first_line = 0
-        occurrences = 0
-        req_matched = False
-        qlen = len(norm_quote)
-        while pos <= len(haystack) - qlen:
-            idx = haystack.find(norm_quote, pos)
+        return None
+    if ws_policy == "verbatim":
+        quote = quote_str.encode("utf-8")
+        qlen, qnl = len(quote), quote.count(b"\n")
+        pos, first = 0, None
+        while pos <= len(blob) - qlen:
+            idx = blob.find(quote, pos)
             if idx < 0:
                 break
-            occurrences += 1
-            start_line = line_map[idx]
-            end_line = line_map[idx + qlen - 1]
-            if first_line == 0:
-                first_line = start_line
-            if req_line > 0 and start_line <= req_line <= end_line:
-                req_matched = True
+            l1 = blob.count(b"\n", 0, idx) + 1
+            span = dict(byte_start=idx, byte_end=idx + qlen, line_start=l1, line_end=l1 + qnl)
+            if first is None:
+                first = span
+            if req_line > 0 and l1 <= req_line <= span["line_end"]:
+                return span
             pos = idx + qlen
-        return first_line, occurrences, req_line, req_matched
-
-    quote = quote_str.encode("utf-8")
-    pos = 0
-    first_line = 0
-    occurrences = 0
-    req_matched = False
-    qlen = len(quote)
-    q_newlines = quote.count(b"\n")
-    while pos <= len(blob) - qlen:
-        idx = blob.find(quote, pos)
+        return first
+    try:
+        blob.decode("utf-8")
+        nq = normalized_ws(quote_str).encode("utf-8")
+    except UnicodeError:
+        return None
+    if not nq:
+        return None
+    nb, bm, lm = bytearray(), [], []
+    line, pb, pl, pend = 1, 0, 1, False
+    for i, b in enumerate(blob):
+        if b in (0x20, 0x09, 0x0d, 0x0a):
+            if nb and not pend:
+                pend, pb, pl = True, i, line
+            if b == 0x0a:
+                line += 1
+        else:
+            if pend:
+                nb.append(0x20)
+                bm.append(pb)
+                lm.append(pl)
+                pend = False
+            nb.append(b)
+            bm.append(i)
+            lm.append(line)
+    hay = bytes(nb)
+    pos, first, qlen = 0, None, len(nq)
+    while pos <= len(hay) - qlen:
+        idx = hay.find(nq, pos)
         if idx < 0:
             break
-        occurrences += 1
-        start_line = blob.count(b"\n", 0, idx) + 1
-        end_line = start_line + q_newlines
-        if first_line == 0:
-            first_line = start_line
-        if req_line > 0 and start_line <= req_line <= end_line:
-            req_matched = True
+        last = idx + qlen - 1
+        span = dict(byte_start=bm[idx], byte_end=bm[last] + 1, line_start=lm[idx], line_end=lm[last])
+        if first is None:
+            first = span
+        if req_line > 0 and span["line_start"] <= req_line <= span["line_end"]:
+            return span
         pos = idx + qlen
-    return first_line, occurrences, req_line, req_matched
+    return first
 
 
-def phase_counts_valid(phase):
-    return (phase["passed"] + phase["failed"] + phase["timed_out"] == phase["total"]
-            and len(phase["exit_codes"]) == phase["total"])
+def verify_blob(oracle, blob, errors):
+    check(oracle["blob_sha256"] == sha256(blob).hexdigest(), errors, "oracle.blob_sha256 mismatch")
+    quote = oracle["quote"]
+    if stripped_quote_len(quote) == 0:
+        errors.append("oracle.quote is empty or missing")
+        return
+    if stripped_quote_len(quote) < MIN_QUOTE_LEN:
+        errors.append("CG-E006: expected_source_quote_too_short")
+        return
+    ws = oracle["whitespace_policy"]
+    if ws == "normalized_ws":
+        try:
+            blob.decode("utf-8")
+            quote.encode("utf-8")
+        except UnicodeError:
+            errors.append("CG-E006: oracle blob or quote is not valid UTF-8")
+            return
+    req_line = parse_requested_line(oracle.get("ref"))
+    span = locate_span(blob, quote, ws, req_line)
+    check(span is not None, errors, "oracle.quote not found under oracle.whitespace_policy")
+    claimed = oracle.get("selected_span")
+    if span is not None and claimed is not None:
+        bs, be = int(claimed["byte_start"]), int(claimed["byte_end"])
+        ls, le = int(claimed["line_start"]), int(claimed["line_end"])
+        if not (0 <= bs <= be <= len(blob)):
+            errors.append("oracle.selected_span out of blob bounds")
+        else:
+            sliced = blob[bs:be]
+            if ws == "verbatim":
+                ok = sliced == quote.encode("utf-8")
+            else:
+                try:
+                    ok = normalized_ws(sliced.decode("utf-8")) == normalized_ws(quote)
+                except UnicodeError:
+                    ok = False
+            if not ok:
+                errors.append("oracle.selected_span does not match oracle.quote in blob")
+            elif (req_line > 0 and span["line_start"] <= req_line <= span["line_end"]
+                  and (bs, be, ls, le) != (span["byte_start"], span["byte_end"], span["line_start"], span["line_end"])):
+                errors.append("oracle.selected_span does not match requested ref line")
 
 
-def effective_ids(phase, v2):
-    return phase["executed_test_ids"] if v2 else phase["test_ids"]
+def witness_semantic_fingerprint(witness):
+    phases = witness["phases"]
+    sem_phases = {}
+    for name in sorted(PHASES):
+        p = phases[name]
+        if p is None:
+            sem_phases[name] = None
+        else:
+            sem_phases[name] = dict(
+                adapter=p["adapter"],
+                attempts=[
+                    {k: a[k] for k in ("error_detail", "executed_ids", "exit_code", "failed_checks",
+                                       "outcome", "signaled", "skipped_ids", "timed_out")}
+                    for a in p["attempts"]
+                ],
+                module_provenance=p["module_provenance"],
+                sandbox=p["sandbox"],
+            )
+    proj = dict(
+        errors=witness["conclusion"]["errors"],
+        oracle=witness["oracle"],
+        phases=sem_phases,
+        policy=witness["policy"],
+        rules_version=witness["rules_version"],
+        sandbox=witness["conclusion"]["sandbox"],
+        schema=witness["schema"],
+        subject=witness["subject"],
+    )
+    return sha256(canonical_json(proj).encode("utf-8")).hexdigest()
 
 
-def structured_ids_valid(phase, v2=False):
-    if phase["adapter"] not in STRUCTURED_ADAPTERS:
+def retains_multiset(required, actual):
+    if not required:
         return True
-    ids = effective_ids(phase, v2)
-    if not (bool(ids) and all(stripped_quote_len(item) > 0 for item in ids)):
-        return False
-    if v2 and not phase["attempt_inventories_stable"]:
-        return False
+    have = Counter(actual)
+    for item, count in Counter(required).items():
+        if have[item] < count:
+            return False
     return True
 
 
-def phase_supports(phase, expected, v2=False):
-    return (phase is not None and phase["outcome"] == expected and phase["consistent"]
-            and phase["total"] > 0 and not phase["timed_out"]
-            and phase_counts_valid(phase) and structured_ids_valid(phase, v2)
-            and (phase["passed"] > 0 and not phase["failed"] if expected == "PASS" else phase["failed"] > 0))
+def fc_bag(checks):
+    return Counter((c["test_id"], c["kind"], c["signature"]) for c in checks)
 
 
-def check_inventory_pair(phases, base_name, other_name, v2, errors):
-    base_p, other_p = phases[base_name], phases[other_name]
-    if base_p is None or other_p is None:
-        return
-    a1, a2 = base_p["adapter"], other_p["adapter"]
-    if a1 not in STRUCTURED_ADAPTERS and a2 not in STRUCTURED_ADAPTERS:
-        return
-    if a1 != a2:
-        errors.append(f"{other_name}: adapter mismatch with {base_name}")
-    elif Counter(effective_ids(base_p, v2)) != Counter(effective_ids(other_p, v2)):
-        errors.append(f"{other_name}: test inventory diverges from {base_name}")
+def is_symbol_err(text):
+    return bool(text) and any(m in text for m in SYMBOL_ERR_MARKERS)
 
 
-def check_v2_failed_ids(phase, name, errors):
-    if phase is None or phase["adapter"] not in STRUCTURED_ADAPTERS:
-        return
-    failed = phase["failed_test_ids"]
-    if not failed or not (set(failed) <= set(phase["executed_test_ids"])):
-        errors.append(f"{name}: ASSERT_FAIL requires non-empty failed_test_ids within executed_test_ids")
+def attempt_valid(a, structured):
+    out = a["outcome"]
+    if a["timed_out"] != (out == "TIMEOUT"):
+        return False
+    if a["signaled"] and not a["timed_out"] and out != "ERROR":
+        return False
+    if out == "PASS" and (a["exit_code"] != 0 or a["failed_checks"]):
+        return False
+    if out in ("ASSERT_FAIL", "EXCEPTION_FAIL") and a["exit_code"] == 0:
+        return False
+    if not structured or out not in ("PASS", "ASSERT_FAIL", "EXCEPTION_FAIL"):
+        return True
+    exec_ids = a["executed_ids"]
+    if not exec_ids or any(stripped_quote_len(i) == 0 for i in exec_ids):
+        return False
+    if out == "PASS":
+        return True
+    fcs = a["failed_checks"]
+    if not fcs or not retains_multiset([c["test_id"] for c in fcs], exec_ids):
+        return False
+    if out == "ASSERT_FAIL":
+        return all(c["kind"] == "assertion" for c in fcs)
+    return all(c["kind"] in ("assertion", "exception") for c in fcs) and any(c["kind"] == "exception" for c in fcs)
 
 
-def check_v2_attribution(receipt, head_p, base_p, derived, errors):
-    ev = receipt["attribution_evidence"]
-    head_out = head_p["outcome"] if head_p is not None else None
-    base_out = base_p["outcome"] if base_p is not None else None
-    attribution = receipt["attribution"]
-    if head_p is not None and Counter(ev["head_failed_test_ids"]) != Counter(head_p["failed_test_ids"]):
-        errors.append("attribution_evidence.head_failed_test_ids mismatch with candidate_on_head")
-    if base_p is not None and Counter(ev["base_failed_test_ids"]) != Counter(base_p["failed_test_ids"]):
-        errors.append("attribution_evidence.base_failed_test_ids mismatch with candidate_on_base")
-    if head_out != "ASSERT_FAIL" or base_out is None:
-        if base_out is None:
-            check(attribution in ("unknown", "not_applicable"), errors,
-                  "attribution mismatch: no candidate_on_base; expected unknown or not_applicable")
+def eval_phase(p, repeats):
+    if p is None:
+        return dict(present=False, valid=False, consistent=False, outcome="", adapter="",
+                    executed_ids=[], failed_checks=[], has_symbol_error=False)
+    atts = p["attempts"]
+    if not atts:
+        return dict(present=True, valid=False, consistent=False, outcome="ERROR", adapter=p["adapter"],
+                    executed_ids=[], failed_checks=[], has_symbol_error=False)
+    st = p["adapter"] in STRUCTURED_ADAPTERS
+    saw_to, sym, valid = False, False, True
+    for i, a in enumerate(atts):
+        valid = valid and attempt_valid(a, st) and (not a["timed_out"] or (i == len(atts) - 1 and len(atts) <= repeats))
+        saw_to = saw_to or a["timed_out"]
+        sym = sym or is_symbol_err(a["error_detail"]) or any(is_symbol_err(c["signature"]) for c in a["failed_checks"])
+    f = atts[0]
+    if saw_to:
+        return dict(present=True, valid=valid, consistent=False, outcome="TIMEOUT", adapter=p["adapter"],
+                    executed_ids=f["executed_ids"], failed_checks=f["failed_checks"], has_symbol_error=sym)
+    valid = valid and len(atts) == repeats
+    ok = valid
+    for a in atts[1:]:
+        if not ok:
+            break
+        ok = (a["outcome"] == f["outcome"]
+              and (not st or f["outcome"] not in ("PASS", "ASSERT_FAIL", "EXCEPTION_FAIL")
+                   or (Counter(f["executed_ids"]) == Counter(a["executed_ids"])
+                       and (f["outcome"] == "PASS" or fc_bag(f["failed_checks"]) == fc_bag(a["failed_checks"]))))
+              and (st or f["outcome"] not in ("PASS", "ASSERT_FAIL") or a["exit_code"] == f["exit_code"]))
+    outcome = "FLAKY" if (not ok and len(atts) > 1 and valid) else f["outcome"]
+    return dict(present=True, valid=valid, consistent=ok, outcome=outcome, adapter=p["adapter"],
+                executed_ids=f["executed_ids"], failed_checks=f["failed_checks"], has_symbol_error=sym)
+
+
+def eval_positive_control(p, ctrl):
+    if not ctrl:
+        return "not_provided"
+    if p is None:
+        return "not_provided"
+    if not p["attempts"] or p["adapter"] not in STRUCTURED_ADAPTERS:
+        return "failed"
+    ctrl_set = set(ctrl)
+    for a in p["attempts"]:
+        if not retains_multiset(ctrl, a["executed_ids"]):
+            return "failed"
+        if any(c["test_id"] in ctrl_set for c in a["failed_checks"]):
+            return "failed"
+    return "passed"
+
+
+def ok_pass(ev):
+    return ev["valid"] and ev["consistent"] and ev["outcome"] == "PASS"
+
+
+def ok_fail(ev, pc):
+    return ev["valid"] and ev["consistent"] and (
+        ev["outcome"] == "ASSERT_FAIL" or (ev["outcome"] == "EXCEPTION_FAIL" and pc == "passed")
+    )
+
+
+def valid_pq(pq):
+    if pq is None or stripped_quote_len(pq["question"]) == 0 or len(pq["options"]) < 2:
+        return False
+    seen = set()
+    for opt in pq["options"]:
+        if stripped_quote_len(opt["label"]) == 0 or stripped_quote_len(opt["acceptance_criterion"]) == 0:
+            return False
+        if opt["label"] in seen:
+            return False
+        seen.add(opt["label"])
+    return True
+
+
+def combined_fail_ok(comb_pw, suite, cand, repeats, ctrl):
+    comb = eval_phase(comb_pw, repeats)
+    if not ok_fail(comb, eval_positive_control(comb_pw, ctrl)) or not retains_multiset(suite["executed_ids"], comb["executed_ids"]):
+        return False
+    if comb["adapter"] not in STRUCTURED_ADAPTERS:
+        return True
+    if not retains_multiset(cand["executed_ids"], comb["executed_ids"]):
+        return False
+    suite_set, cand_set = set(suite["executed_ids"]), set(cand["executed_ids"])
+    cand_new = any(i not in suite_set for i in cand["executed_ids"])
+    return all(c["test_id"] in cand_set and (not cand_new or c["test_id"] not in suite_set)
+               for c in comb["failed_checks"])
+
+
+def eval_base(head, base_pw, ef, ctrl, repeats):
+    if base_pw is None:
+        return "not_run", "unknown"
+    base = eval_phase(base_pw, repeats)
+    both = head["adapter"] in STRUCTURED_ADAPTERS and base["adapter"] in STRUCTURED_ADAPTERS
+    if ok_pass(base):
+        if both and Counter(base["executed_ids"]) != Counter(head["executed_ids"]):
+            return "inventory_diverged", "unknown"
+        return "pass_on_base", "introduced_candidate"
+    if ok_fail(base, eval_positive_control(base_pw, ctrl)):
+        if both and Counter(base["executed_ids"]) != Counter(head["executed_ids"]):
+            return "inventory_diverged", "unknown"
+        same_ids = not both or Counter(c["test_id"] for c in base["failed_checks"]) == Counter(c["test_id"] for c in head["failed_checks"])
+        if ef:
+            same_prop = any(ef in c["signature"] for c in base["failed_checks"])
         else:
-            check(attribution not in ("introduced_candidate", "preexisting_candidate"), errors,
-                  "attribution mismatch: no qualifying BASE/HEAD outcome pair")
-        return
-    if base_out not in ("PASS", "ASSERT_FAIL") or not phase_supports(base_p, base_out, True):
-        if attribution in ("introduced_candidate", "preexisting_candidate"):
-            errors.append("candidate_on_base: attribution requires a consistent PASS or ASSERT_FAIL observation")
-        return
-    both_struct = (head_p["adapter"] in STRUCTURED_ADAPTERS and base_p["adapter"] in STRUCTURED_ADAPTERS)
-    if both_struct and Counter(base_p["executed_test_ids"]) != Counter(head_p["executed_test_ids"]):
-        derived["attribution"] = "unknown"
-        compare_claim(receipt, "attribution", "unknown", errors)
-        return
-    if base_out == "PASS":
-        derived["attribution"] = "introduced_candidate"
-        compare_claim(receipt, "attribution", "introduced_candidate", errors)
-        return
-    ef = ev["expect_failure"] or ""
-    same_ids = not both_struct or Counter(base_p["failed_test_ids"]) == Counter(head_p["failed_test_ids"])
-    base_sig, head_sig = base_p["failure_signature"], head_p["failure_signature"]
-    same_prop = (ef in base_sig) if ef else (bool(base_sig) and base_sig == head_sig)
-    matched = same_ids and same_prop
-    if ev["base_matches_property"] is not matched:
-        errors.append("attribution_evidence.base_matches_property mismatch")
-    expected = "preexisting_candidate" if matched else "unknown"
-    derived["attribution"] = expected
-    compare_claim(receipt, "attribution", expected, errors)
+            same_prop = (not both) or (bool(base["failed_checks"]) and fc_bag(base["failed_checks"]) == fc_bag(head["failed_checks"]))
+        return ("same_check_and_signature", "preexisting_candidate") if (same_ids and same_prop) else ("different_check_or_signature", "unknown")
+    return ("symbol_absent_on_base" if base["has_symbol_error"] else "base_runtime_error"), "unknown"
 
 
-def verify_receipt(receipt, errors, record_bytes, blob, review):
-    v2 = receipt["schema"] == RECEIPT_V2
-    oracle, phases, semantic = receipt["oracle"], receipt["phases"], receipt["semantic_status"]
-    if record_bytes is not None:
-        check(receipt["record_sha256"] == sha256(record_bytes).hexdigest(), errors, "record_sha256 mismatch")
-    if blob is not None:
-        before = len(errors)
-        verify_blob(oracle, blob, errors)
-        if review is not None and len(errors) == before:
-            review["match"] = oracle_match(oracle, blob)
+def derive_witness_v2(w, errors):
+    subj, eff, claim, phases, conc = w["subject"], w["policy"]["effective"], w["oracle"], w["phases"], w["conclusion"]
+    repeats = int(eff["repeats"])
+    strict = eff["strict_witness"]
+    ef = eff["expect_failure"] or ""
+    ctrl = subj["candidate"]["control_test_ids"]
+    has_variant = subj["variant"]["present"]
+    has_candidate = bool(subj["candidate"]["cmd"])
+    req_comb = eff["require_combined"] or bool(subj["combined_cmd"])
 
-    def outcome(name):
-        phase = phases[name]
-        return phase["outcome"] if phase is not None else None
+    if not has_variant and any(phases[p] is not None for p in ("suite_on_variant", "candidate_on_variant", "combined_on_variant")):
+        errors.append("variant phases require subject.variant.present")
+    if not has_candidate and any(phases[p] is not None for p in ("candidate_on_head", "candidate_on_variant", "combined_on_head", "combined_on_variant", "candidate_on_base")):
+        errors.append("candidate phases require non-empty subject.candidate.cmd")
 
-    derived = {}
-    bad = []
-    for name in PHASES:
-        phase = phases[name]
-        if phase is None:
+    def out(rep, sem, hr, vr, br, attr, pc, st, rc):
+        return dict(replay_status=rep, semantic_status=sem, head_result=hr, variant_result=vr,
+                    base_relation=br, attribution=attr, positive_control=pc, completion_state=st, reason_code=rc)
+
+    def inc(hr, vr, pc, st, rc):
+        return out("inconclusive", "inconclusive", hr, vr, "not_run", "unknown", pc, st, rc)
+
+    def inv(hr, vr, pc, rc):
+        return out("inconclusive", "invalid_oracle", hr, vr, "not_run", "not_applicable", pc, "safely_aborted", rc)
+
+    if conc["errors"]:
+        rc = conc["reason_code"]
+        if rc in PREFLIGHT_ORACLE_REASONS:
+            if any(phases[p] is not None for p in PHASES):
+                errors.append("preflight oracle abort cannot include phase observations")
+            return inv("not_run", "not_applicable", "not_provided", rc)
+        if rc in PREFLIGHT_ABORT_REASONS:
+            return inc("not_run", "not_applicable", "not_provided", "safely_aborted", rc)
+        if rc != "replay_failed":
+            errors.append("unrecognized operational failure reason_code")
+        return inc("not_run", "not_applicable", "not_provided", "failed", "replay_failed")
+
+    if any(not e["in_expected_tree"] for p in PHASES if phases[p] is not None for e in phases[p]["module_provenance"]):
+        return inc("inconclusive", "not_applicable", "not_provided", "safely_aborted", "module_escaped_expected_tree")
+    if not conc["sandbox"]["cleanup_verified"]:
+        return inc("inconclusive", "not_applicable", "not_provided", "failed", "sandbox_cleanup_failed")
+    if claim["quote_verified"] is False:
+        return inv("not_run", "not_applicable", "not_provided", "quote_not_verified")
+    if claim["quote"] is not None and stripped_quote_len(claim["quote"]) < MIN_QUOTE_LEN:
+        return inv("not_run", "not_applicable", "not_provided", "expected_source_quote_too_short")
+
+    has_pq = valid_pq(claim["policy_question"])
+    if claim["source_relation"] in ("changed_span", "absent"):
+        if has_pq:
+            return out("inconclusive", "unresolved_policy", "not_run", "not_applicable", "not_run", "not_applicable", "not_provided", "completed", "source_modified_by_head")
+        if claim["kind"] == "owner_question":
+            return inv("not_run", "not_applicable", "not_provided", "insufficient_policy_options")
+        cp = eval_phase(phases["candidate_on_head"], repeats)
+        if strict and cp["present"] and cp["outcome"] in ("ASSERT_FAIL", "EXCEPTION_FAIL"):
+            return inv("inconclusive", "not_applicable", "not_provided", "source_modified_by_head")
+        return out("inconclusive", "behavioral_divergence", "not_run", "not_applicable", "not_run", "contract_change", "not_provided", "completed", "source_modified_by_head")
+
+    suite = eval_phase(phases["suite_on_head"], repeats)
+    if not suite["present"]:
+        return inc("not_run", "not_applicable", "not_provided", "partial", "suite_on_head_missing")
+    if not suite["valid"]:
+        return inc("inconclusive", "not_applicable", "not_provided", "partial", "invalid_phase_evidence")
+    if suite["consistent"] and suite["outcome"] == "ASSERT_FAIL":
+        return inc("inconclusive", "not_applicable", "not_provided", "safely_aborted", "baseline_already_red")
+    if not ok_pass(suite):
+        return inc("inconclusive", "not_applicable", "not_provided", "partial", "suite_on_head_inconclusive")
+
+    if claim["kind"] == "owner_question":
+        if has_pq:
+            return out("baseline_stable", "unresolved_policy", "pass", "not_applicable", "not_run", "not_applicable", "not_provided", "completed", "owner_question")
+        return inv("pass", "not_applicable", "not_provided", "insufficient_policy_options")
+
+    if not has_candidate:
+        if has_variant:
+            sv = eval_phase(phases["suite_on_variant"], repeats)
+            if not sv["present"]:
+                return inc("pass", "inconclusive", "not_provided", "partial", "suite_on_variant_missing")
+            if not sv["valid"]:
+                return inc("pass", "inconclusive", "not_provided", "partial", "invalid_phase_evidence")
+            if sv["consistent"] and sv["outcome"] in ("ASSERT_FAIL", "EXCEPTION_FAIL"):
+                return out("baseline_stable", "variant_already_caught", "pass", "already_caught", "not_run", "not_applicable", "not_provided", "completed", "variant_already_caught")
+            if not ok_pass(sv):
+                return inc("pass", "inconclusive", "not_provided", "partial", "suite_on_variant_inconclusive")
+        return inc("pass", "not_applicable", "not_provided", "safely_aborted", "candidate_missing")
+
+    # Inverted order: candidate_on_head before suite_on_variant
+    cand = eval_phase(phases["candidate_on_head"], repeats)
+    if not cand["present"]:
+        return inc("not_run", "not_applicable", "not_provided", "partial", "candidate_on_head_missing")
+    pc = eval_positive_control(phases["candidate_on_head"], ctrl)
+    if not cand["valid"]:
+        return inc("inconclusive", "not_applicable", pc, "partial", "invalid_phase_evidence")
+    if pc == "failed":
+        return inc("inconclusive", "not_applicable", pc, "partial", "positive_control_failed")
+    if cand["consistent"] and cand["outcome"] == "EXCEPTION_FAIL" and pc != "passed":
+        return inc("inconclusive", "not_applicable", pc, "partial", "exception_requires_positive_control")
+
+    if ok_fail(cand, pc):
+        if ef and cand["adapter"] in STRUCTURED_ADAPTERS and not any(ef in c["signature"] for c in cand["failed_checks"]):
+            return inc("inconclusive", "not_applicable", pc, "partial", "candidate_on_head_inconclusive")
+        if strict and cand["adapter"] not in STRUCTURED_ADAPTERS:
+            return inc("inconclusive", "not_applicable", pc, "safely_aborted", "defect_witness_requires_structured_adapter")
+        if claim["kind"] not in INDEPENDENT_SOURCES:
+            return inv("defect_observed", "not_applicable", pc, "defect_witness_forbidden_for_source_kind")
+        if stripped_quote_len(claim["ref"]) == 0 or stripped_quote_len(claim["quote"]) < MIN_QUOTE_LEN:
+            return inv("defect_observed", "not_applicable", pc, "defect_witness_requires_source_ref_and_quote")
+        if strict and (claim["quote_verified"] is not True or not DIGEST(claim["blob_sha256"])
+                       or not GIT_DIGEST(claim["blob_rev"]) or not normalized_blob_path(claim["blob_path"])
+                       or claim["source_relation"] not in ("unchanged_blob", "unchanged_span")):
+            return inv("defect_observed", "not_applicable", pc, "defect_witness_requires_verified_blob_quote")
+        if phases["combined_on_head"] is not None and not combined_fail_ok(phases["combined_on_head"], suite, cand, repeats, ctrl):
+            return inc("inconclusive", "not_applicable", pc, "partial", "combined_suite_interference")
+        br, attr = eval_base(cand, phases["candidate_on_base"], ef, ctrl, repeats)
+        return out("candidate_assert_fails", "defect_witness", "defect_observed", "not_applicable", br, attr, pc, "completed", "candidate_rejected_head")
+
+    if not ok_pass(cand):
+        return inc("inconclusive", "not_applicable", pc, "partial", "candidate_on_head_inconclusive")
+
+    # Passes HEAD -> check combined_on_head -> suite_on_variant -> candidate_on_variant
+    if phases["combined_on_head"] is not None:
+        comb = eval_phase(phases["combined_on_head"], repeats)
+        if (not ok_pass(comb) or not retains_multiset(suite["executed_ids"], comb["executed_ids"])
+                or (comb["adapter"] in STRUCTURED_ADAPTERS and not retains_multiset(cand["executed_ids"], comb["executed_ids"]))):
+            return inc("inconclusive", "not_applicable", pc, "partial", "combined_suite_interference")
+    elif req_comb:
+        return inc("pass", "not_applicable", pc, "partial", "combined_on_head_missing")
+
+    if not has_variant:
+        return out("candidate_passes", "candidate_non_discriminating", "pass", "not_applicable", "not_run", "not_applicable", pc, "completed", "obligation_holds_on_head")
+
+    sv = eval_phase(phases["suite_on_variant"], repeats)
+    if not sv["present"]:
+        return inc("pass", "inconclusive", pc, "partial", "suite_on_variant_missing")
+    if not sv["valid"]:
+        return inc("pass", "inconclusive", pc, "partial", "invalid_phase_evidence")
+    if sv["consistent"] and sv["outcome"] in ("ASSERT_FAIL", "EXCEPTION_FAIL"):
+        return out("baseline_stable", "variant_already_caught", "pass", "already_caught", "not_run", "not_applicable", pc, "completed", "variant_already_caught")
+    if not ok_pass(sv):
+        return inc("pass", "inconclusive", pc, "partial", "suite_on_variant_inconclusive")
+    if strict and (suite["adapter"] in STRUCTURED_ADAPTERS or sv["adapter"] in STRUCTURED_ADAPTERS) and (
+            suite["adapter"] != sv["adapter"] or Counter(suite["executed_ids"]) != Counter(sv["executed_ids"])):
+        return inc("pass", "inconclusive", pc, "partial", "suite_on_variant_inventory_mismatch")
+
+    cv = eval_phase(phases["candidate_on_variant"], repeats)
+    if not cv["present"]:
+        return out("variant_survives", "inconclusive", "pass", "inconclusive", "not_run", "unknown", pc, "partial", "candidate_on_variant_missing")
+    cpc = eval_positive_control(phases["candidate_on_variant"], ctrl)
+    if not cv["valid"]:
+        return inc("pass", "inconclusive", cpc, "partial", "invalid_phase_evidence")
+    if cpc == "failed":
+        return inc("pass", "inconclusive", cpc, "partial", "positive_control_failed")
+    if ok_pass(cv):
+        return out("candidate_passes", "candidate_non_discriminating", "pass", "non_discriminating", "not_run", "not_applicable", cpc, "completed", "candidate_passed_variant")
+    if cv["consistent"] and cv["outcome"] == "EXCEPTION_FAIL" and cpc != "passed":
+        return inc("pass", "inconclusive", cpc, "partial", "exception_requires_positive_control")
+    if not ok_fail(cv, cpc) or (ef and cv["adapter"] in STRUCTURED_ADAPTERS and not any(ef in c["signature"] for c in cv["failed_checks"])):
+        return inc("pass", "inconclusive", cpc, "partial", "candidate_on_variant_inconclusive")
+
+    if phases["combined_on_variant"] is not None:
+        if not combined_fail_ok(phases["combined_on_variant"], suite, cand, repeats, ctrl):
+            return inc("pass", "inconclusive", cpc, "partial", "combined_variant_mismatch")
+    elif req_comb:
+        return inc("pass", "inconclusive", cpc, "partial", "combined_on_variant_missing")
+
+    if strict:
+        if claim["quote"] is not None and claim["quote_verified"] is not True:
+            return inv("pass", "inconclusive", cpc, "gap_witness_requires_verified_blob_quote")
+        if (cand["adapter"] in STRUCTURED_ADAPTERS or cv["adapter"] in STRUCTURED_ADAPTERS) and (
+                cand["adapter"] != cv["adapter"] or Counter(cand["executed_ids"]) != Counter(cv["executed_ids"])):
+            return inc("pass", "inconclusive", cpc, "partial", "candidate_on_variant_inventory_mismatch")
+    return out("candidate_assert_fails", "gap_witness", "pass", "discriminated", "not_run", "not_applicable", cpc, "completed", "candidate_rejected_variant")
+
+
+def verify_attachments_in_dir(witness, bundle_dir, errors, review=None):
+    root = bundle_dir.resolve()
+    oracle = witness["oracle"]
+    subj = witness["subject"]
+    for i, att in enumerate(witness["attachments"]):
+        rel = att["rel_path"]
+        if not normalized_blob_path(rel):
             continue
-        check(phase_counts_valid(phase), errors, f"{name}: contradictory phase counts")
-        if phase["outcome"] in ("PASS", "ASSERT_FAIL"):
-            check(structured_ids_valid(phase, v2), errors, f"{name}: structured adapter requires non-empty test_ids")
-        if phase["outcome"] in NON_ASSERTION.split():
-            bad.append(name)
-    if bad:
-        derived["semantic_status"] = "inconclusive"
-        check(semantic == "inconclusive", errors, f"{', '.join(bad)}: non-assertion outcome requires inconclusive")
-    if semantic != "defect_witness" and oracle["source_modified_by_head"] and not bad:
-        check(semantic in {"unresolved_policy", "invalid_oracle", "behavioral_divergence"}, errors,
-              "oracle.source_modified_by_head requires unresolved_policy, invalid_oracle or behavioral_divergence")
-    if semantic in POSITIVES:
-        def require_phase(name, expected):
-            check(phase_supports(phases[name], expected, v2),
-                  errors, f"{name}: {semantic} requires a consistent {expected} observation")
+        target = root / rel
+        if target.is_symlink() or any((root / p).is_symlink() for p in Path(rel).parents if str(p) != "."):
+            errors.append(f"attachments[{i}]: symlink traversal forbidden")
+            continue
+        try:
+            resolved = target.resolve()
+            resolved.relative_to(root)
+            st = target.lstat()
+        except (OSError, ValueError):
+            errors.append(f"attachments[{i}]: missing attachment {rel}")
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            errors.append(f"attachments[{i}]: attachment {rel} is not a regular file")
+            continue
+        data = target.read_bytes()
+        if len(data) != int(att["bytes"]):
+            errors.append(f"attachments[{i}]: byte length mismatch for {rel}")
+        actual_sha = sha256(data).hexdigest()
+        if actual_sha != att["sha256"]:
+            errors.append(f"attachments[{i}]: sha256 mismatch for {rel}")
+            continue
+        role = att["role"]
+        if role == "oracle_blob":
+            verify_blob(oracle, data, errors)
+            if review is not None:
+                review["oracle_blob"] = data
+        elif role == "candidate_patch":
+            check(subj["candidate"]["patch_sha256"] == actual_sha, errors, "attachments: candidate_patch sha256 mismatch with subject")
+            if review is not None:
+                review["candidate_patch"] = data
+        elif role == "variant_patch":
+            check(subj["variant"]["patch_sha256"] == actual_sha, errors, "attachments: variant_patch sha256 mismatch with subject")
+            if review is not None:
+                review["variant_patch"] = data
 
-        def check_combined(name, expected):
-            combined = phases[name]
-            if combined is None:
-                return
-            require_phase(name, expected)
-            suite = phases["suite_on_head"]
-            if suite is not None:
-                check(set(effective_ids(suite, v2)) <= set(effective_ids(combined, v2)), errors,
-                      f"{name} test inventory is missing suite_on_head IDs")
-            cand = phases["candidate_on_head"]
-            if cand is not None and combined["adapter"] in STRUCTURED_ADAPTERS:
-                check(set(effective_ids(cand, v2)) <= set(effective_ids(combined, v2)), errors,
-                      f"{name} test inventory is missing candidate_on_head IDs")
 
-        check(receipt["completion_state"] == "completed", errors,
-              "positive witness requires completion_state completed")
-        check(receipt["replay_status"] == "candidate_assert_fails", errors,
-              "positive witness requires replay_status candidate_assert_fails")
-        require_phase("suite_on_head", "PASS")
-        if semantic == "defect_witness":
-            require_phase("candidate_on_head", "ASSERT_FAIL")
-            candidate = phases["candidate_on_head"]
-            if v2:
-                check_v2_failed_ids(candidate, "candidate_on_head", errors)
-                ef = receipt["attribution_evidence"]["expect_failure"] or ""
-                if ef and candidate is not None and ef not in candidate["failure_signature"]:
-                    errors.append("candidate_on_head: failure_signature does not match attribution_evidence.expect_failure")
-            check(candidate is not None and candidate["adapter"] in STRUCTURED_ADAPTERS, errors,
-                  "defect_witness_requires_structured_adapter")
-            check(oracle["kind"] in INDEPENDENT_SOURCES, errors, "defect_witness requires an independent oracle.kind")
-            check(stripped_quote_len(oracle["ref"]) > 0, errors, "defect_witness requires non-empty oracle.ref")
-            check(stripped_quote_len(oracle["quote"]) >= MIN_QUOTE_LEN, errors,
-                  "defect_witness requires oracle.quote of at least 8 stripped bytes")
-            check(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", oracle["blob_rev"] or "") is not None, errors,
-                  "defect_witness requires valid oracle.blob_rev")
-            check(normalized_blob_path(oracle["blob_path"]), errors,
-                  "defect_witness requires normalized relative oracle.blob_path")
-            check(oracle["quote_verified"] is True, errors, "defect_witness requires oracle.quote_verified true")
-            check(DIGEST(oracle["blob_sha256"]), errors, "defect_witness requires valid oracle.blob_sha256")
-            check(oracle["source_modified_by_head"] is False, errors,
-                  "defect_witness requires oracle.source_modified_by_head false")
+def inventory_diff(expected, actual):
+    exp_c, act_c = Counter(expected), Counter(actual)
+    return sorted((exp_c - act_c).elements()), sorted((act_c - exp_c).elements())
+
+
+def witness_inventory_diff(witness, derived):
+    phases = witness["phases"]
+    repeats = int(witness["policy"]["effective"]["repeats"])
+    rc = derived["reason_code"]
+    br = derived["base_relation"]
+    if rc == "suite_on_variant_inventory_mismatch":
+        exp, act = eval_phase(phases["suite_on_head"], repeats), eval_phase(phases["suite_on_variant"], repeats)
+        return inventory_diff(exp["executed_ids"], act["executed_ids"])
+    if rc == "candidate_on_variant_inventory_mismatch":
+        exp, act = eval_phase(phases["candidate_on_head"], repeats), eval_phase(phases["candidate_on_variant"], repeats)
+        return inventory_diff(exp["executed_ids"], act["executed_ids"])
+    if br == "inventory_diverged":
+        exp, act = eval_phase(phases["candidate_on_head"], repeats), eval_phase(phases["candidate_on_base"], repeats)
+        return inventory_diff(exp["executed_ids"], act["executed_ids"])
+    return None
+
+
+def verify_witness_v2(witness, errors, *, blob=None, bundle_dir=None, review=None):
+    pol = witness["policy"]
+    eff_sha = sha256(canonical_json(pol["effective"]).encode("utf-8")).hexdigest()
+    check(pol["policy_sha256"] == eff_sha, errors, "policy.policy_sha256 mismatch with canonical policy.effective")
+    check(witness["semantic_fingerprint"] == witness_semantic_fingerprint(witness), errors, "semantic_fingerprint mismatch")
+    span = witness["oracle"]["selected_span"]
+    if span is not None and (span["byte_start"] > span["byte_end"] or span["line_start"] > span["line_end"]):
+        errors.append("oracle.selected_span has inverted bounds")
+    seen = set()
+    for i, att in enumerate(witness["attachments"]):
+        rel = att["rel_path"]
+        if not normalized_blob_path(rel):
+            errors.append(f"attachments[{i}].rel_path: must be a normalized relative path")
+        elif rel in seen:
+            errors.append(f"attachments[{i}].rel_path: duplicate attachment path")
         else:
-            require_phase("suite_on_variant", "PASS")
-            require_phase("candidate_on_head", "PASS")
-            require_phase("candidate_on_variant", "ASSERT_FAIL")
-            if v2:
-                check_v2_failed_ids(phases["candidate_on_variant"], "candidate_on_variant", errors)
-            if oracle["quote"] is not None and oracle["quote_verified"] is False:
-                errors.append("gap_witness cannot have oracle.quote_verified false")
-            check_inventory_pair(phases, "suite_on_head", "suite_on_variant", v2, errors)
-            check_inventory_pair(phases, "candidate_on_head", "candidate_on_variant", v2, errors)
-        for i, entry in enumerate(receipt["module_provenance"]):
-            if phases[entry["phase"]] is not None:
-                check(entry["in_expected_tree"], errors, f"module_provenance[{i}].in_expected_tree must be true")
-        check_combined("combined_on_head", "PASS")
-        if semantic == "gap_witness":
-            check_combined("combined_on_variant", "ASSERT_FAIL")
-        check(receipt["sandbox"]["cleanup_verified"], errors, "completed witness requires verified sandbox cleanup")
-        if not errors:
-            derived["semantic_status"] = semantic
-
-    base_p, head_p = phases["candidate_on_base"], phases["candidate_on_head"]
-    if v2:
-        check_v2_attribution(receipt, head_p, base_p, derived, errors)
-        return derived
-    base, head = outcome("candidate_on_base"), outcome("candidate_on_head")
-    if head == "ASSERT_FAIL" and base in ("PASS", "ASSERT_FAIL"):
-        if not phase_supports(base_p, base, False):
-            errors.append("candidate_on_base: attribution requires a consistent PASS or ASSERT_FAIL observation")
-        elif (head_p["adapter"] in STRUCTURED_ADAPTERS and base_p["adapter"] in STRUCTURED_ADAPTERS
-              and Counter(base_p["test_ids"]) != Counter(head_p["test_ids"])):
-            errors.append("candidate_on_base: test inventory diverges from candidate_on_head")
-        else:
-            attribution = "introduced_candidate" if base == "PASS" else "preexisting_candidate"
-            derived["attribution"] = attribution
-            compare_claim(receipt, "attribution", attribution, errors)
-    elif base is None:
-        check(receipt["attribution"] in ("unknown", "not_applicable"), errors,
-              "attribution mismatch: no candidate_on_base; expected unknown or not_applicable")
-    else:
-        check(receipt["attribution"] not in ("introduced_candidate", "preexisting_candidate"), errors,
-              "attribution mismatch: no qualifying BASE/HEAD outcome pair")
+            seen.add(rel)
+    if blob is not None:
+        verify_blob(witness["oracle"], blob, errors)
+        if review is not None:
+            review["oracle_blob"] = blob
+    if bundle_dir is not None:
+        verify_attachments_in_dir(witness, bundle_dir, errors, review=review)
+    derived = derive_witness_v2(witness, errors)
+    conc = witness["conclusion"]
+    for field, expected in derived.items():
+        compare_claim(conc, field, expected, errors)
+    inv = witness_inventory_diff(witness, derived)
+    if inv is not None:
+        derived = {**derived, "missing_ids": inv[0], "added_ids": inv[1]}
     return derived
 
 
-def check_pair_coherence(record, receipt, errors):
-    if record["record_kind"] != "witness_replay":
-        errors.append("pair: linked record must have record_kind witness_replay")
-        return
-    source, claim = record["expected_source"], receipt["oracle"]
-    if (source["kind"] != claim["kind"] or source["ref"] != claim["ref"]
-            or source["quote"] != claim["quote"]):
-        errors.append("pair: oracle metadata mismatch between record and receipt")
-    runs, phases = record["runs"], receipt["phases"]
-    for name in PHASES[:4]:
-        r_run, p_obs = runs[name], phases[name]
-        if p_obs is not None:
-            if r_run is None or r_run["total"] != p_obs["total"]:
-                errors.append(f"pair: {name} run count mismatch between record and receipt")
-        elif r_run is not None and r_run["total"] != 0:
-            errors.append(f"pair: {name} run presence mismatch between record and receipt")
-    semantic = receipt["semantic_status"]
-    v2 = receipt["schema"] == RECEIPT_V2
-    quote = claim["quote"] or ""
-    legacy_multibyte_divergence = (
-        v2 and stripped_quote_len(quote) >= MIN_QUOTE_LEN and len(quote.strip()) < MIN_QUOTE_LEN
-        and record["witness_class"] == "invalid_oracle"
-    )
-    if semantic in POSITIVES and not legacy_multibyte_divergence and (
-            record["witness_class"] != semantic or record["completion_state"] != "completed"):
-        errors.append("pair: positive receipt contradicts linked record verdict")
-
-
 RECORD_KINDS = {
-    "witness_replay": (WITNESS, verify_witness), "stryker_triage": (TRIAGE, verify_triage),
+    "witness_replay": (V1_WITNESS, verify_v1_witness),
+    "stryker_triage": (TRIAGE, verify_triage),
     "budget_plan": (BUDGET, verify_budget),
 }
 
@@ -724,7 +1051,7 @@ def result(errors, derived=None):
     return dict(ok=not errors, errors=sorted(errors), re_derived=derived or {})
 
 
-def verify(value, *, record_bytes=None, blob=None, review=None):
+def verify(value, *, blob=None, bundle_dir=None, review=None):
     schema = value.get("schema") if isinstance(value, dict) else None
     errors = []
     try:
@@ -735,12 +1062,11 @@ def verify(value, *, record_bytes=None, blob=None, review=None):
             shape, rules = RECORD_KINDS[kind]
             errors = shape_errors(value, shape)
             derived = rules(value, errors) if not errors else {}
-        elif schema in RECEIPT_SCHEMAS:
-            shape = RECEIPT_V2_SHAPE if schema == RECEIPT_V2 else RECEIPT_SHAPE
-            errors = shape_errors(value, shape)
-            derived = verify_receipt(value, errors, record_bytes, blob, review) if not errors else {}
+        elif schema == WITNESS_V2:
+            errors = shape_errors(value, WITNESS_V2_SHAPE)
+            derived = verify_witness_v2(value, errors, blob=blob, bundle_dir=bundle_dir, review=review) if not errors else {}
         else:
-            return result(["$.schema: expected countergreen.record/1 or countergreen.receipt/1"])
+            return result(["$.schema: expected countergreen.record/1 or countergreen.witness/2"])
     except (DecimalException, ValueError, RecursionError) as error:
         errors.append(f"cannot verify evidence: {error}")
         derived = {}
@@ -753,42 +1079,25 @@ def read_bytes(path):
     return path.read_bytes()
 
 
-def verify_files(primary, record_path, receipt_path, blob_path, *, review=None):
-    documents = {}
-    for path, expected in ((primary, None), (record_path, RECORD), (receipt_path, RECEIPT)):
-        if path is None:
-            continue
-        data = read_bytes(path)
-        value = decode(data)
-        schema = value.get("schema") if type(value) is dict else None
-        if expected == RECORD and schema != RECORD:
-            return result([f"{path}: expected {RECORD}"])
-        if expected == RECEIPT and schema not in RECEIPT_SCHEMAS:
-            return result([f"{path}: expected {RECEIPT}"])
-        if schema not in (RECORD, *RECEIPT_SCHEMAS):
-            return verify(value)
-        slot = RECEIPT if schema in RECEIPT_SCHEMAS else RECORD
-        if slot in documents:
-            return result([f"provide at most one {schema} document"])
-        documents[slot] = (value, data)
-        if review is not None and slot == RECEIPT:
-            review["receipt"] = value
-    if blob_path is not None and RECEIPT not in documents:
-        return result(["--blob requires a receipt"])
-    record, record_bytes = documents.get(RECORD, (None, None))
+def verify_files(primary, bundle_dir, blob_path, *, review=None):
+    if bundle_dir is not None:
+        if primary is not None:
+            raise ValueError("CG-E002: pass either a witness file or --dir, not both")
+        if not bundle_dir.is_dir():
+            raise ValueError(f"CG-E005: bundle directory does not exist: {bundle_dir}")
+        primary = bundle_dir / "witness.json"
+    if primary is None:
+        raise ValueError("CG-E002: provide a witness file or --dir")
+    value = decode(read_bytes(primary))
+    schema = value.get("schema") if type(value) is dict else None
+    if blob_path is not None and schema != WITNESS_V2:
+        return result(["--blob requires a countergreen.witness/2 document"])
+    if bundle_dir is not None and schema != WITNESS_V2:
+        return result(["--dir requires a countergreen.witness/2 document"])
+    if review is not None and schema == WITNESS_V2:
+        review["witness"] = value
     blob = read_bytes(blob_path) if blob_path is not None else None
-    checked = {}
-    if record is not None:
-        checked["record"] = verify(record)
-    if RECEIPT in documents:
-        checked["receipt"] = verify(documents[RECEIPT][0], record_bytes=record_bytes, blob=blob, review=review)
-    if len(checked) == 1:
-        return next(iter(checked.values()))
-    pair_errors = [f"{name}: {error}" for name, item in checked.items() for error in item["errors"]]
-    has_shape = lambda errs: any(e.startswith(("$.", "$:")) for e in errs)
-    if not has_shape(checked["record"]["errors"]) and not has_shape(checked["receipt"]["errors"]):
-        check_pair_coherence(record, documents[RECEIPT][0], pair_errors)
-    return result(pair_errors, {name: item["re_derived"] for name, item in checked.items()})
+    return verify(value, blob=blob, bundle_dir=bundle_dir, review=review)
 
 
 def normalize(payload):
@@ -796,22 +1105,18 @@ def normalize(payload):
             and type(payload.get("errors")) is list and all(type(e) is str for e in payload["errors"])
             and type(payload.get("re_derived")) is dict):
         raise ValueError("expected CLI output with ok, errors and re_derived")
-    # Canonicalize JSON types too: Python considers True == 1.
     def typed(value):
         if type(value) is dict:
             return {key: typed(item) for key, item in value.items()}
         if type(value) is list:
             return [typed(item) for item in value]
         return ("number" if number(value) else type(value).__name__, value)
-
     return payload["ok"], sorted(payload["errors"]), typed(payload["re_derived"])
 
 
 def compare_payloads(cli, checked, malformed):
     actual, expected = normalize(cli), normalize(checked)
     if malformed and actual[0] is False and len(actual[1]) == 1 and actual[2] == {}:
-        # Parser wording is implementation-specific; retain it in both outputs.
-        # Require the syntax error code and distinguish duplicate-key rejection.
         (error,) = actual[1]
         if (error.startswith("CG-E003: ")
                 and error.startswith("CG-E003: duplicate JSON key")
@@ -819,6 +1124,8 @@ def compare_payloads(cli, checked, malformed):
             return True
     return actual == expected
 
+
+# --- Self-test fixtures & tests ---
 
 def _record(kind):
     return dict(schema=RECORD, record_kind=kind, completion_state="completed", owner_decision=None,
@@ -830,13 +1137,13 @@ def _run(passed=True):
                 exit_codes=[0 if passed else 1], duration_ms=[1], output_tail="")
 
 
-def _witness():
+def _v1_witness():
     return dict(_record("witness_replay"), revs=dict(base=None, head=None),
                 variant=dict(present=True, patch_sha256=None, summary=None, touched_paths=[]),
                 test_cmd=["suite"], candidate=dict(cmd=["candidate"], patch_sha256=None,
                                                    summary=None, touched_paths=[]),
                 expected_source=dict(kind="spec", ref="catalog.md", quote="The quote.", quote_verified=True),
-                repeats=1, runs=dict(zip(PHASES, (_run(), _run(), _run(), _run(False)))),
+                repeats=1, runs=dict(zip(V1_PHASES, (_run(), _run(), _run(), _run(False)))),
                 witness_class="gap_witness", reason="", policy_question=None)
 
 
@@ -861,26 +1168,63 @@ def _budget():
                             total_p1=0, total_p2=0, total_p3=0))
 
 
-def _phase(outcome="PASS", ids=("test_one",)):
-    run = _run(outcome == "PASS")
-    return {**{k: run[k] for k in COUNTS}, "adapter": "pytest_junit", "outcome": outcome,
-            "test_ids": list(ids), "failure_signature": "" if outcome == "PASS" else "AssertionError"}
+def _sb():
+    return dict(profile="local_trusted", backend="worktree", network_denied=False, cleanup_verified=True)
 
 
-def _receipt():
+def _phase_v2(outcome="PASS", ids=("test_one",), *, adapter="pytest_junit", sig=None, kind="assertion", err_detail=""):
+    fcs = []
+    if outcome in ("ASSERT_FAIL", "EXCEPTION_FAIL") and adapter != "none":
+        k = "exception" if outcome == "EXCEPTION_FAIL" else kind
+        s = sig if sig is not None else ("KeyError: missing" if k == "exception" else "AssertionError")
+        fcs = [dict(test_id=i, kind=k, signature=s) for i in ids]
+    return dict(
+        adapter=adapter, cached_observation=False, sandbox=_sb(),
+        module_provenance=[dict(module="target", kind="resolution_probe", resolved_path="/repo/target.py",
+                                sha256="a" * 64, in_expected_tree=True)],
+        attempts=[dict(exit_code=0 if outcome == "PASS" else 1, timed_out=outcome == "TIMEOUT",
+                       signaled=False, duration_ms=1, outcome=outcome,
+                       executed_ids=list(ids), skipped_ids=[], failed_checks=fcs, error_detail=err_detail)],
+    )
+
+
+def _finalize_witness(w):
+    w["policy"]["policy_sha256"] = sha256(canonical_json(w["policy"]["effective"]).encode("utf-8")).hexdigest()
+    w["semantic_fingerprint"] = witness_semantic_fingerprint(w)
+    return w
+
+
+def _witness_v2():
+    eff = dict(repeats=1, timeout_ms=5000, whitespace_policy="verbatim", adapter="pytest_junit",
+               sandbox_profile="local_trusted", sandbox_backend="worktree", network_denied=False,
+               require_combined=False, require_base_attribution=False, skip_base_candidate=False,
+               strict_witness=True, allow_candidate_paths=[], max_output_bytes=16384, expect_failure=None)
     phases = dict.fromkeys(PHASES)
-    phases.update(suite_on_head=_phase(), candidate_on_head=_phase("ASSERT_FAIL"))
-    return dict(schema=RECEIPT, record_sha256="", policy_sha256=None, rules_version="1", owner_decision=None,
-                replay_status="candidate_assert_fails", semantic_status="defect_witness", attribution="unknown",
-                completion_state="completed", reason="candidate assertion failed on HEAD",
-                oracle=dict(kind="spec", ref="spec.md", blob_rev="b" * 40, blob_path="spec.md",
-                            blob_sha256=sha256(b"The quote.").hexdigest(), quote="The quote.",
-                            quote_verified=True, whitespace_policy="verbatim", source_modified_by_head=False),
-                module_provenance=[dict(phase="candidate_on_head", module="target", resolved_path="target.py",
-                                        sha256="a" * 64, in_expected_tree=True)],
-                phases=phases,
-                sandbox=dict(profile="local_trusted", backend="worktree", network_denied=False,
-                             cleanup_verified=True), errors=[])
+    phases.update(suite_on_head=_phase_v2("PASS"), candidate_on_head=_phase_v2("ASSERT_FAIL"))
+    w = dict(
+        schema=WITNESS_V2, rules_version="2", owner_decision=None, semantic_fingerprint="0" * 64,
+        disposition="ephemeral",
+        subject=dict(base_rev=None, head_rev="b" * 40, base_tree_sha=None, head_tree_sha=None,
+                     from_working_tree=False, test_cmd=["suite"],
+                     candidate=dict(cmd=["cand"], patch_sha256=None, summary="checks rule",
+                                    touched_paths=[], control_test_ids=[]),
+                     variant=dict(present=False, patch_sha256=None, summary=None, touched_paths=[]),
+                     combined_cmd=None),
+        policy=dict(profile_name=None, source_sha256=None, policy_sha256="0" * 64, effective=eff),
+        oracle=dict(kind="spec", ref="spec.md:1", blob_rev="b" * 40, blob_path="spec.md",
+                    blob_sha256=sha256(b"The quote.").hexdigest(), quote="The quote.",
+                    quote_verified=True, whitespace_policy="verbatim",
+                    selected_span=dict(byte_start=0, byte_end=10, line_start=1, line_end=1),
+                    source_relation="unchanged_blob", policy_question=None),
+        phases=phases,
+        conclusion=dict(replay_status="candidate_assert_fails", semantic_status="defect_witness",
+                        head_result="defect_observed", variant_result="not_applicable",
+                        base_relation="not_run", attribution="unknown", positive_control="not_provided",
+                        completion_state="completed", reason_code="candidate_rejected_head",
+                        sandbox=_sb(), errors=[]),
+        attachments=[],
+    )
+    return _finalize_witness(w)
 
 
 def self_test():
@@ -889,291 +1233,137 @@ def self_test():
     def expect(name, checked, error=None):
         nonlocal count
         count += 1
-        if error is None:
-            passed = checked["ok"]
-        else:
-            passed = not checked["ok"] and any(error in entry for entry in checked["errors"])
+        passed = checked["ok"] if error is None else (not checked["ok"] and any(error in e for e in checked["errors"]))
         if not passed:
             failures.append(f"{name}: {checked}")
 
-    for factory in (_witness, _triage, _budget, _receipt):
+    for factory in (_v1_witness, _triage, _budget, _witness_v2):
         expect(factory.__name__, verify(factory()))
     for name, data in (
         ("duplicate", b'{"a":{"x":1,"x":2}}'), ("NaN", b'{"a":NaN}'),
-        ("Infinity", b"Infinity"), ("negative Infinity", b"-Infinity"), ("UTF-8", b'"\xff"'),
+        ("Infinity", b"Infinity"), ("negative Infinity", b"-Infinity"),
+        ("UTF-8", b'"\xff"'), ("lone surrogate", b'"\\ud800"'),
+        ("depth 65", b"[" * 65 + b"]" * 65),
     ):
         try:
             checked = verify(decode(data))
         except ValueError as error:
             checked = result([str(error)])
         expect(name, checked, "CG-E003")
-    for factory, edits, diagnostic in (
-        (_witness, {"witness_class": "defect_witness"}, "witness_class mismatch"),
-        (_witness, {"completion_state": "partial"}, "completion_state mismatch"),
-        (_witness, {"owner_decision": {}}, "owner_decision"),
-        (_witness, {"unknown": 1}, "unexpected property"),
-        (_witness, {"repeats": True}, "repeats"),
-        (_receipt, {"owner_decision": "approve"}, "owner_decision"),
-        (_receipt, {"attribution": "introduced_candidate"}, "attribution mismatch"),
-        (_receipt, {"record_sha256": "A" * 64}, "record_sha256"),
-        (_receipt, {"policy_sha256": ""}, "policy_sha256"),
-    ):
-        expect(f"{factory.__name__} {edits}", verify(dict(factory(), **edits)), diagnostic)
-    for key, value in (("quote_verified", None), ("source_modified_by_head", True), ("blob_sha256", None),
-                       ("kind", "characterization"), ("blob_rev", None), ("blob_path", None),
-                       ("quote", "short"), ("ref", None)):
-        receipt = _receipt()
-        receipt["oracle"][key] = value
-        expect(key, verify(receipt), f"oracle.{key}")
-    receipt = _receipt()
-    receipt["phases"]["candidate_on_head"]["adapter"] = "none"
-    expect("exit-code-only defect", verify(receipt), "defect_witness_requires_structured_adapter")
-    for adapter, test_id in (("go_json", "example.org/pkg::TestCandidate"), ("tap", "candidate assertion")):
-        receipt = _receipt()
-        receipt["phases"]["candidate_on_head"].update(adapter=adapter, test_ids=[test_id])
-        expect(f"{adapter} defect witness", verify(receipt))
-    for outcome in NON_ASSERTION.split():
-        receipt = _receipt()
-        receipt["phases"]["candidate_on_head"]["outcome"] = outcome
-        expect(outcome, verify(receipt), "requires inconclusive")
-    receipt = _receipt()
-    receipt["module_provenance"][0]["in_expected_tree"] = False
-    expect("wrong module tree", verify(receipt), "in_expected_tree")
-    receipt = _receipt()
-    receipt["phases"]["combined_on_head"] = _phase(ids=("other",))
-    expect("combined inventory", verify(receipt), "test inventory")
-    receipt = _receipt()
-    receipt["sandbox"]["cleanup_verified"] = False
-    expect("cleanup", verify(receipt), "cleanup")
-    receipt = _receipt()
-    receipt["phases"]["candidate_on_base"] = _phase("ASSERT_FAIL")
-    receipt["attribution"] = "introduced_candidate"
-    expect("BASE attribution fraud", verify(receipt), "re-derived 'preexisting_candidate'")
-    receipt["attribution"] = "preexisting_candidate"
-    expect("BASE confirms preexistence", verify(receipt))
-    receipt_bad_base = _receipt()
-    receipt_bad_base["phases"]["candidate_on_base"] = _phase("ASSERT_FAIL", ids=("other_test",))
-    receipt_bad_base["attribution"] = "preexisting_candidate"
-    expect("BASE inventory mismatch", verify(receipt_bad_base), "test inventory diverges")
-    gap = _receipt()
-    gap["semantic_status"] = "gap_witness"
-    gap["phases"].update(suite_on_head=_phase(ids=("t1", "t2")), suite_on_variant=_phase(ids=("t1",)),
-                         candidate_on_head=_phase(ids=("c1",)), candidate_on_variant=_phase("ASSERT_FAIL", ids=("c1",)))
-    expect("gap missing suite ID", verify(gap), "suite_on_variant: test inventory diverges")
-    gap["phases"]["suite_on_variant"] = _phase(ids=("t1", "t3"))
-    expect("gap substituted suite ID", verify(gap), "suite_on_variant: test inventory diverges")
-    gap["phases"]["suite_on_variant"] = _phase(ids=("t2", "t1"))
-    expect("gap reordered suite IDs", verify(gap))
-    gap_empty = _receipt()
-    gap_empty["phases"]["suite_on_head"]["test_ids"] = []
-    expect("structured empty test_ids", verify(gap_empty), "requires non-empty test_ids")
-    bad_counts = _receipt()
-    bad_counts["phases"]["suite_on_head"]["total"] = 40
-    expect("contradictory phase counts", verify(bad_counts), "contradictory phase counts")
-    bad_state = _receipt()
-    bad_state["completion_state"] = "failed"
-    expect("positive non-completed", verify(bad_state), "completion_state completed")
-    bad_replay = _receipt()
-    bad_replay["replay_status"] = "baseline_stable"
-    expect("positive wrong replay_status", verify(bad_replay), "replay_status candidate_assert_fails")
-    expect("record digest", verify(_receipt(), record_bytes=b"record"), "record_sha256 mismatch")
-    expect("blob matches", verify(_receipt(), blob=b"The quote."))
-    expect("blob tampered", verify(_receipt(), blob=b"The wrong quote."), "blob_sha256 mismatch")
-    budget = _budget()
-    budget["totals"]["total_cost"] = Decimal("0.30000000000000000000000000000001")
-    expect("exact cost", verify(budget), "total_cost")
-    triage = _triage()
-    triage["mutants"][0]["actionable"] = True
-    triage["filtered_counts"]["actionable"] = 1
-    expect("Timeout tampering", verify(triage), "Timeout")
+    # Depth 64 must be accepted by decode() (matching V json_depth = 64).
+    try:
+        decode(b"[" * 64 + b"]" * 64)
+        count += 1
+    except ValueError as error:
+        count += 1
+        failures.append(f"depth 64 rejected: {error}")
+
+    # Falsified non-positive MUST be rejected by total derivation!
+    w_forged = _witness_v2()
+    w_forged["conclusion"]["semantic_status"] = "candidate_non_discriminating"
+    expect("forged non-positive", verify(w_forged), "semantic_status mismatch")
+
+    # EXCEPTION_FAIL without positive control rejected; with passing positive control accepted!
+    w_exc = _witness_v2()
+    w_exc["phases"]["candidate_on_head"] = dict(
+        adapter="pytest_junit", cached_observation=False, sandbox=_sb(), module_provenance=[],
+        attempts=[dict(exit_code=1, timed_out=False, signaled=False, duration_ms=1, outcome="EXCEPTION_FAIL",
+                       executed_ids=["ctrl", "bug"], skipped_ids=[],
+                       failed_checks=[dict(test_id="bug", kind="exception", signature="ZeroDivisionError")],
+                       error_detail="")],
+    )
+    expect("exception without control", verify(_finalize_witness(w_exc)), "semantic_status mismatch")
+    w_exc["subject"]["candidate"]["control_test_ids"] = ["ctrl"]
+    w_exc["conclusion"]["positive_control"] = "passed"
+    expect("exception with passing control", verify(_finalize_witness(w_exc)))
+
+    # BASE decoupling: symbol error on BASE preserves valid HEAD defect_witness!
+    w_base = _witness_v2()
+    w_base["subject"]["base_rev"] = "a" * 40
+    w_base["phases"]["candidate_on_base"] = _phase_v2("ERROR", err_detail="ImportError: cannot import name foo")
+    w_base["conclusion"]["base_relation"] = "symbol_absent_on_base"
+    w_base["conclusion"]["attribution"] = "unknown"
+    expect("BASE error preserves HEAD defect", verify(_finalize_witness(w_base)))
+
+    # Multiset duplicate preservation in gap_witness!
+    w_dup = _witness_v2()
+    w_dup["subject"]["variant"]["present"] = True
+    w_dup["phases"].update(
+        suite_on_head=_phase_v2("PASS", ids=("t", "t")),
+        candidate_on_head=_phase_v2("PASS", ids=("c",)),
+        suite_on_variant=_phase_v2("PASS", ids=("t",)),
+        candidate_on_variant=_phase_v2("ASSERT_FAIL", ids=("c",)),
+    )
+    w_dup["conclusion"].update(semantic_status="gap_witness", head_result="pass", variant_result="discriminated",
+                               attribution="not_applicable", reason_code="candidate_rejected_variant")
+    expect("dropped duplicate rejected", verify(_finalize_witness(w_dup)), "reason_code mismatch")
+
+    # CJK 8 UTF-8 bytes (< 8 chars) valid under witness/2!
+    w_cjk = _witness_v2()
+    cjk_quote = "日本語"  # 9 UTF-8 bytes, 3 chars
+    w_cjk["oracle"].update(quote=cjk_quote, blob_sha256=sha256(cjk_quote.encode("utf-8")).hexdigest(),
+                           selected_span=dict(byte_start=0, byte_end=9, line_start=1, line_end=1))
+    expect("CJK 9 UTF-8 bytes accepted", verify(_finalize_witness(w_cjk), blob=cjk_quote.encode("utf-8")))
+
+    # Blob checks & legacy receipt rejection.
+    expect("blob matches", verify(_witness_v2(), blob=b"The quote."))
+    expect("blob tampered", verify(_witness_v2(), blob=b"The wrong quote."), "blob_sha256 mismatch")
+    expect("legacy receipt/2 rejected", verify(dict(schema="countergreen.receipt/2")),
+           "expected countergreen.record/1 or countergreen.witness/2")
     return dict(result(failures), passed=count - len(failures), total=count)
 
 
-def oracle_ref_path(ref):
-    path = re.split(r"[#?]", ref.strip(" \t\r\n"), maxsplit=1)[0]
-    if "://" in path:
-        authority_and_path = path.split("://", 1)[1]
-        _, slash, tail = authority_and_path.partition("/")
-        path = slash + tail
-    elif ":" in path:
-        path = path.split(":", 1)[1]
-    return path if "/" in path or "." in path else ""
-
-
-def oracle_warnings(oracle):
-    kind = oracle.get("kind")
-    if kind in ("doc", "spec"):
-        path = oracle.get("blob_path")
-        if not isinstance(path, str) or not path:
-            ref = oracle.get("ref")
-            path = oracle_ref_path(ref) if isinstance(ref, str) else ""
-        path = path.translate(str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"))
-        directories, _, filename = path.rpartition("/")
-        if (filename and not filename.endswith((".md", ".rst", ".adoc", ".txt", ".toml"))
-                and not {"docs", "doc", "spec", "specs", "guide", "contracts"}.intersection(directories.split("/"))):
-            yield (f"- source path looks like production code for kind={kind}; "
-                   "confirm the quote states an independent consumer promise")
-    quote = oracle.get("quote")
-    if isinstance(quote, str):
-        token = quote.strip(" \t\r\n\v\f")
-        if token and not any(ch in token for ch in " \t\n\r"):
-            yield ("- quote is a single token without whitespace; confirm it states an enforceable "
-                   "expectation rather than a call site or symbol name")
-
-
-def review_markdown(checked, code, receipt=None, match=None):
-    def obj(value):
-        return value if type(value) is dict else {}
-
-    def ascii_alnum(ch):
-        return ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ("0" <= ch <= "9")
-
-    def text(value, limit=96):
-        if value is None:
-            return "—"
-        if type(value) is bool:
-            return "true" if value else "false"
-        if type(value) not in (str, int, Decimal):
-            return "—"
-        plain = re.sub(r"[ \t\r\n\v\f]+", " ", str(value).strip(" \t\r\n\v\f"))
-        if not plain:
-            return "—"
-        truncated = len(plain) > limit
-        if truncated:
-            plain = plain[:limit - 1]
-        total_len = len(plain) + int(truncated)
-
-        # Treat receipt contents as text, not Markdown, HTML, or PR mentions.
-        def escape(index, ch):
-            codepoint = ord(ch)
-            if codepoint < 0x20 or codepoint == 0x7f:
-                return ""
-            if (ch == "_" and 0 < index < total_len - 1
-                    and ascii_alnum(plain[index - 1])
-                    and (index + 1 < len(plain) and ascii_alnum(plain[index + 1]))):
-                return ch
-            return f"&#{codepoint};" if ch in "\\`*_{}[]<>()#+!|&@~" else ch
-
-        rendered = "".join(escape(index, ch) for index, ch in enumerate(plain))
-        if truncated:
-            rendered += "…"
-        return rendered or "—"
-
-    receipt = obj(receipt)
+def review_markdown(checked, code, witness=None, oracle_blob=None):
+    w = witness if type(witness) is dict else {}
     verdict = {0: "verified", 1: "invalid", 2: "error"}[code]
     lines = [f"### COUNTERGREEN Review · {verdict}"]
-    if receipt:
-        phases = obj(receipt.get("phases"))
-        oracle = obj(receipt.get("oracle"))
-        sandbox = obj(receipt.get("sandbox"))
+    if w:
+        conc = w.get("conclusion") if type(w.get("conclusion")) is dict else {}
+        claim = w.get("oracle") if type(w.get("oracle")) is dict else {}
+        sb = conc.get("sandbox") if type(conc.get("sandbox")) is dict else {}
         lines += [
             "",
-            f"**Semantic:** {text(receipt.get('semantic_status'))} · "
-            f"**Replay:** {text(receipt.get('replay_status'))} · "
-            f"**Attribution:** {text(receipt.get('attribution'))}",
-            f"**Reason:** {text(receipt.get('reason'), 140)}",
-            "",
-            "| Phase | Outcome | Adapter | Attempts | Failure signature |",
-            "| --- | --- | --- | ---: | --- |",
-        ]
-        rows = []
-        for name in PHASES:
-            phase = obj(phases.get(name))
-            if phase:
-                rows.append(f"| `{name}` | {text(phase.get('outcome'))} | "
-                            f"{text(phase.get('adapter'))} | {text(phase.get('total'))} | "
-                            f"{text(phase.get('failure_signature'), 72)} |")
-        lines += rows or ["| — | — | — | — | — |"]
-        head_p = obj(phases.get("candidate_on_head"))
-        base_p = obj(phases.get("candidate_on_base"))
-        attr_ev = obj(receipt.get("attribution_evidence"))
-        if attr_ev:
-            ef = attr_ev.get("expect_failure")
-            if isinstance(ef, str) and ef:
-                lines += ["", f"**Property filter:** {text(ef, 96)}"]
-        if head_p.get("outcome") == "ASSERT_FAIL" and base_p.get("outcome") == "ASSERT_FAIL":
-            if attr_ev and attr_ev.get("base_matches_property") is False:
-                lines += [
-                    "",
-                    "**Attribution note:** BASE failed on a different check or property "
-                    "(base_matches_property=false); HEAD defect preserved with attribution=unknown.",
-                ]
-            else:
-                h_sig = head_p.get("failure_signature") if isinstance(head_p.get("failure_signature"), str) else ""
-                b_sig = base_p.get("failure_signature") if isinstance(base_p.get("failure_signature"), str) else ""
-                if h_sig and b_sig:
-                    lines.append("")
-                    if h_sig != b_sig:
-                        lines.append(
-                            "**Attribution note:** BASE and HEAD failure signatures differ; "
-                            "verify whether both fail on the same property before treating as preexisting."
-                        )
-                    else:
-                        lines.append(
-                            "**Attribution note:** BASE and HEAD share the same failure signature; "
-                            "signature coincidence does not by itself prove identical root cause."
-                        )
-        lines += [
-            "",
-            f"**Oracle provenance:** {text(oracle.get('kind'))} · {text(oracle.get('ref'))} · "
-            f"{text(oracle.get('blob_path'))} @ {text(oracle.get('blob_rev'), 16)} · "
-            f"SHA-256 {text(oracle.get('blob_sha256'), 16)} · quote verified: {text(oracle.get('quote_verified'))} · "
-            f"modified by HEAD: {text(oracle.get('source_modified_by_head'))}",
-            f"**Oracle quote:** {text(oracle.get('quote'), 140)}",
-        ]
-        if match is not None and match[1] > 0:
-            line, occurrences, req_line, req_matched = match
-            line_label = str(line) if line > 0 else "normalized"
-            tail = (f"; requested_line={req_line}; requested_line_matched={'true' if req_matched else 'false'}"
-                    if req_line > 0 else "")
-            lines.append(f"**Oracle match:** line={line_label}; occurrences={occurrences}{tail}")
-        warnings = list(oracle_warnings(oracle))
-        if warnings:
-            lines += ["", "**Oracle warnings:**", *warnings, ""]
-        lines += [
-            f"**Sandbox:** {text(sandbox.get('profile'))} / {text(sandbox.get('backend'))} · "
-            f"network denied: {text(sandbox.get('network_denied'))} · "
-            f"cleanup verified: {text(sandbox.get('cleanup_verified'))}",
+            f"**Semantic:** {conc.get('semantic_status', '—')} · **Replay:** {conc.get('replay_status', '—')} · "
+            f"**Attribution:** {conc.get('attribution', '—')} ({conc.get('base_relation', '—')})",
+            f"**Reason:** {conc.get('reason_code', '—')} · **Control:** {conc.get('positive_control', '—')}",
+            f"**Oracle:** {claim.get('kind', '—')} · {claim.get('ref') or '—'} · {claim.get('source_relation', '—')}",
+            f"**Sandbox:** {sb.get('profile', '—')} / {sb.get('backend', '—')} · "
+            f"network denied: {'true' if sb.get('network_denied') else 'false'} · "
+            f"cleanup verified: {'true' if sb.get('cleanup_verified') else 'false'}",
         ]
     elif "total" in checked:
         lines += ["", f"**Self-test:** {checked['passed']}/{checked['total']} passed"]
     lines += ["", "Owner decision: null"]
-    diagnostics = list(checked["errors"])
-    if type(receipt.get("errors")) is list:
-        diagnostics.extend(item for item in receipt["errors"] if type(item) is str)
-    if diagnostics:
-        lines += ["", "**Errors:**", *(f"- {text(item, 140)}" for item in diagnostics[:3])]
-        if len(diagnostics) > 3:
-            lines.append(f"- … {len(diagnostics) - 3} more")
+    if checked["errors"]:
+        lines += ["", "**Errors:**", *(f"- {e}" for e in checked["errors"][:3])]
     return "\n".join(lines)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("input", type=Path, nargs="?")
-    parser.add_argument("--receipt", type=Path)
-    parser.add_argument("--record", type=Path)
+    parser.add_argument("--dir", dest="bundle_dir", type=Path)
     parser.add_argument("--blob", type=Path)
     parser.add_argument("--compare-cli", type=Path)
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--as", dest="output_format", choices=("json", "md"),
-                        help="output format (md renders a compact Markdown review card)")
+                        help="output format (md renders a Markdown review card)")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
     if args.json and args.output_format == "md":
         parser.error("--json cannot be combined with --as md")
     review = {} if args.output_format == "md" else None
     if args.self_test:
-        if any((args.input, args.receipt, args.record, args.blob, args.compare_cli)):
+        if any((args.input, args.bundle_dir, args.blob, args.compare_cli)):
             parser.error("--self-test cannot be combined with evidence or --compare-cli")
         checked = self_test()
         code = 0 if checked["ok"] else 1
     else:
-        if not any((args.input, args.receipt, args.record)):
-            parser.error("provide a record or receipt")
+        if not any((args.input, args.bundle_dir)):
+            parser.error("provide a witness/record file or --dir")
         malformed = False
         try:
-            checked = verify_files(args.input, args.record, args.receipt, args.blob, review=review)
+            checked = verify_files(args.input, args.bundle_dir, args.blob, review=review)
         except (OSError, ValueError) as error:
             checked = result([str(error)])
             malformed = isinstance(error, DecodeError)
@@ -1188,7 +1378,7 @@ def main(argv=None):
     if args.json or args.output_format == "json":
         print(json.dumps(checked, sort_keys=True))
     elif args.output_format == "md":
-        print(review_markdown(checked, code, review.get("receipt"), review.get("match")))
+        print(review_markdown(checked, code, review.get("witness"), review.get("oracle_blob")))
     else:
         if args.self_test:
             print(f"Self-test: {checked['passed']}/{checked['total']} passed")

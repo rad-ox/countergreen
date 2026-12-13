@@ -4,7 +4,7 @@
   <img src="assets/logo.svg" alt="COUNTERGREEN Logo" width="120" />
 </p>
 
-COUNTERGREEN is structured into three progressive editions — **Free**, **Pro**, and **Enterprise** — all sharing the same frozen evidence envelopes (`countergreen.record/1`, `countergreen.receipt/1`), `owner_decision: null` authority boundary, and independent MIT verifier (`verifier/cg_verify.py`).
+COUNTERGREEN is structured into three progressive editions — **Free**, **Pro**, and **Enterprise** — all sharing the same frozen evidence contract (`countergreen.witness/2`, plus legacy `countergreen.record/1` for BYO triage/budget), `owner_decision: null` authority boundary, and independent MIT verifier (`verifier/cg_verify.py`).
 
 ---
 
@@ -16,7 +16,7 @@ COUNTERGREEN is structured into three progressive editions — **Free**, **Pro**
 | **COUNTERGREEN Pro** (`cg-pro`, proprietary) | Engineering teams running multi-PR / multi-witness review queues | • **Parallel Witness Batches (`batch`):** Bounded concurrent replay with generalization checks (`--generalize`).<br>• **Counterexample Minimization (`minimize`):** Witness minimization, deep budget planning, and hunk-map probing (`--hunk-map`).<br>• **Blind Oracle & Parallax (`blind`):** Dual-compartment BASE packet isolation (`firewall`) and owner-question ranking (`parallax`). |
 | **COUNTERGREEN Enterprise** (`cg-enterprise`, proprietary) | Regulated and security-sensitive organizations reviewing untrusted PRs *(plus public open-source maintainers via complimentary grant)* | • **Rootless OCI Isolation (`untrusted_pr`):** Explicit image, memory, CPU, and PID ceilings with zero implicit pulls and fail-closed verification.<br>• **Cryptographic Attestation & Policy Signing (`attest`):** OpenSSH-signed evidence attestations (`countergreen.attestation/1`) and signed policy/runner bundles verifiable offline by Free `cg verify`. |
 
-> **COUNTERGREEN for Open Source (Complimentary Enterprise Grant):** Owners and maintainers of public OSI-licensed open-source repositories can request a free **COUNTERGREEN Enterprise** license by emailing `rad-ox@users.noreply.github.com` with the repository URL (see Part III, Section 2 of [`LICENSE-BINARY`](LICENSE-BINARY)).
+> **COUNTERGREEN for Open Source (Complimentary Enterprise Grant):** Owners and maintainers of public OSI-licensed open-source repositories can request a free **COUNTERGREEN Enterprise** license by opening an issue at [`rad-ox/countergreen/issues/new`](https://github.com/rad-ox/countergreen/issues/new) titled `[OSS Grant] <owner/repo>` with the repository URL and OSI license identifier (see Part III, Section 2 of [`LICENSE-BINARY`](LICENSE-BINARY)).
 
 ---
 
@@ -25,8 +25,10 @@ COUNTERGREEN is structured into three progressive editions — **Free**, **Pro**
 | Command | Free | Pro | Enterprise | Description |
 |---|:---:|:---:|:---:|---|
 | `cg intake` | ✅ | ✅ | ✅ | Compile deterministic pre-hypothesis intake packet (`--as md` brief `<= 3 KiB` or `--as json`) with unchanged BASE `source_spans`, `[CONTEXT_ONLY]` frames, `callee_consumers`, and HEAD `suite_sensitivity`. |
-| `cg replay` | ✅ | ✅ | ✅ | Isolated repeated replay (`local_trusted` / `hermetic` in Free; `untrusted_pr` OCI in Enterprise) emitting `countergreen.record/1` + `countergreen.receipt/1`. |
-| `cg verify` | ✅ | ✅ | ✅ | Offline verification of `record/1` + `receipt/1` + pinned oracle blob (`--json` or `--as md` review card) and OpenSSH-signed policy bundles. |
+| `cg replay` | ✅ | ✅ | ✅ | Isolated repeated replay (`local_trusted` / `hermetic` in Free; `untrusted_pr` OCI in Enterprise) emitting `countergreen.witness/2` + `--dir` CAS bundle. |
+| `cg verify` | ✅ | ✅ | ✅ | Offline verification of `countergreen.witness/2` / `--dir` bundle (`--json` or `--as md`) and OpenSSH-signed policy bundles. |
+| `cg init` | ✅ | ✅ | ✅ | Read-only repository inspection proposing explicit `.countergreen/` policy (`--write` to create, `--profile starter` for named starter profile). |
+| `cg card` | ✅ | ✅ | ✅ | Timed interactive/CLI Review Card `/2` disposition recorder writing a row to `dispositions.json` while keeping `owner_decision: null`. |
 | `cg triage` | ✅ | ✅ | ✅ | Provenance-checked BYO mutation triage (`--format stryker\|pit\|mutmut\|cargo-mutants`) preserving raw statuses and treating timeouts as non-actionable. |
 | `cg budget` | ✅ | ✅ | ✅ | Lexicographic (`P1 > P2 > P3`) additions-only test selection (`exact` or `greedy_heuristic`). |
 | `cg doctor` | ✅ | ✅ | ✅ | Inspect runtime edition, `bwrap` hermetic qualification, OCI runtime availability, and policy provenance. |

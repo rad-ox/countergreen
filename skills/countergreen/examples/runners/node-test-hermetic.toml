@@ -1,0 +1,7 @@
+# Supply sandbox-visible Python, Node.js, preinstalled dependencies,
+# and mount the pinned Countergreen reporters directory read-only; set max_output_bytes for large suites.
+name = "node-test-hermetic"
+argv = ["python3", "-B", "scripts/reporters/node_test_tap.py", "--", "node", "--test"]
+adapter = "tap"
+timeout_ms = 60000
+env_defaults = { TERM = "dumb", COLUMNS = "80", LC_ALL = "C.UTF-8" }

@@ -58,7 +58,7 @@ Green checkmarks only prove existing tests did not fail — not that they covere
   <img src="assets/workflow.svg" alt="Countergreen 4-Stage Counterfactual Review Pipeline" width="100%" />
 </p>
 
-No configuration files are required — start with [`SKILL.md`](SKILL.md) (2–4 turns):
+No configuration files are required — start with [`SKILL.md`](skills/countergreen/SKILL.md) (2–4 turns):
 
 1. **Orient once:** Compile a compact pre-hypothesis brief with unchanged BASE quotes, changed functions, and sibling callers.
 2. **Check defects first:** Look for real regressions before policy questions or coverage gaps, grounded in unchanged BASE sources.
@@ -70,8 +70,10 @@ No configuration files are required — start with [`SKILL.md`](SKILL.md) (2–4
 ## Quick Start
 
 ```sh
-# 1. Install cg + MIT skill, verifier & schemas (SHA256SUMS verified)
+# 1. Install cg + MIT skill, verifier & schemas (SHA256SUMS verified, all-in-one)
 ./install.sh
+# Or install the pure Agent Skill via skills.sh, then ./install.sh --no-skill for cg
+npx skills add rad-ox/countergreen
 cg doctor --json
 
 # 2. Orient on any green base..head diff (zero config required)
@@ -101,7 +103,7 @@ python3 -B scripts/review_replay.py --cg-bin cg \
 | Edition | Command | Purpose |
 |---|---|---|
 | Free | `cg intake` | Deterministic pre-hypothesis brief (`--as md` or `--as json`) with unchanged BASE quotes. |
-| Free | `cg replay` | Isolated replay (`pytest_junit`, `vitest_json`, `go_json`, `tap`) emitting `record/1` + `receipt/1` (or opt-in `--receipt-version 2` for `receipt/2`). |
+| Free | `cg replay` | Isolated replay (`pytest_junit`, `vitest_json`, `go_json`, `tap`) emitting `record/1` + `receipt/2`. |
 | Free | `cg verify` | Offline verification (`--json` or Markdown review card) and signed policy verification. |
 | Free | `cg triage` | Provenance-checked mutation report triage (`stryker`, `pit`, `mutmut`, `cargo-mutants`). |
 | Free | `cg budget` | Additions-only test selection under a budget (never recommends deleting tests). |
@@ -116,6 +118,19 @@ python3 -B scripts/review_replay.py --cg-bin cg \
 - **CI &amp; reference:** [Composite Action](action.yml) · [GitHub Actions Guide](docs/workflows/github-actions.md) · [Shadow CI Template](templates/workflows/countergreen-shadow.yml) · [Pilot Protocol](docs/pilot/S4-PILOT-PROTOCOL.md) · [Methods &amp; Epistemics](references/methods-and-epistemics.md) · [Record Schema](schemas/countergreen-record.schema.json) · Examples ([gap](examples/gap-witness.example.json), [policy](examples/open-policy-question.example.json)) · Optional [DRIFT handoff](references/drift-handoff.md) ([example](examples/drift-candidate-handoff.example.md))
 
 </details>
+
+---
+
+## Add to GitHub Actions (5 Lines)
+
+Verify Countergreen witness artifacts with zero binary downloads (`mode: verifier`, MIT Python stdlib) — or run `mode: advisory` (`cg intake` + mutation triage) with a SHA-256-pinned Free release ([`action.yml`](action.yml), [Shadow CI Template](templates/workflows/countergreen-shadow.yml)):
+
+```yaml
+- uses: rad-ox/countergreen@<release-sha>
+  with:
+    mode: verifier     # zero-binary MIT verifier; or "advisory" for cg intake
+    witness: path/to/witness.json
+```
 
 ---
 

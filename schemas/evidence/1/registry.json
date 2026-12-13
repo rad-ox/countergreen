@@ -1,6 +1,7 @@
 {
   "active_profiles": [
     "countergreen.replay@1",
+    "countergreen.replay@2",
     "drift.challenge@1",
     "drift.conservation@1",
     "drift.effect@1",
@@ -11,6 +12,7 @@
   "envelope_schema": "evidence/1",
   "files": {
     "countergreen.replay@1.schema.json": "f232478ee36e0b4d7db01e5e781fac5afc34d901e8cb1e8cd74fbdd64c98a45a",
+    "countergreen.replay@2.schema.json": "7b0a48e9429d7838a40a05566019a03c0ff6b77daa4fa5b6d483f3b9c304bc72",
     "drift.challenge@1.schema.json": "8b35c8860635bfaa371cab980312a3176e130c7c7db38a37bca10fe44e12a0f1",
     "drift.conservation@1.schema.json": "66931b7f495be639bf6e0c7a09dc3a64c3d86f0335af0ec6f80d833f0d234cd6",
     "drift.effect@1.schema.json": "6f39979c7a6bbd413266f71223550911daa824e52e28c6b5835e16461eddeb47",

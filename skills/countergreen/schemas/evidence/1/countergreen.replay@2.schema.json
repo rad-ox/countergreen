@@ -1,0 +1,118 @@
+{
+  "$id": "https://github.com/rad-ox/drift/schemas/evidence/1/countergreen.replay@2.schema.json",
+  "$ref": "envelope.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "MIT-licensed active profile for a Countergreen v2 witness replay result.",
+  "if": {
+    "properties": {
+      "result": {
+        "properties": { "base": { "pattern": "^git:sha1:" } }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "subject": {
+        "properties": { "snapshot": { "pattern": "^git:sha1:" } }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "subject": {
+        "properties": { "snapshot": { "pattern": "^git:sha256:" } }
+      }
+    }
+  },
+  "properties": {
+    "context": {
+      "properties": {
+        "execution": { "$ref": "envelope.schema.json#/$defs/sha256" }
+      }
+    },
+    "native": {
+      "contains": {
+        "properties": { "role": { "const": "witness" } },
+        "required": ["role"]
+      },
+      "items": {
+        "properties": {
+          "media_type": { "const": "application/json" }
+        }
+      },
+      "maxItems": 1,
+      "minItems": 1
+    },
+    "profile": { "const": "countergreen.replay@2" },
+    "result": {
+      "additionalProperties": false,
+      "properties": {
+        "base": { "$ref": "envelope.schema.json#/$defs/gitSnapshot" },
+        "base_relation": {
+          "enum": [
+            "pass_on_base",
+            "same_check_and_signature",
+            "different_check_or_signature",
+            "inventory_diverged",
+            "symbol_absent_on_base",
+            "base_runtime_error",
+            "not_run"
+          ]
+        },
+        "completion_state": {
+          "enum": ["completed", "partial", "failed", "safely_aborted"]
+        },
+        "head_result": {
+          "enum": ["pass", "defect_observed", "inconclusive", "not_run"]
+        },
+        "positive_control": {
+          "enum": ["passed", "failed", "not_provided"]
+        },
+        "replay_status": {
+          "enum": [
+            "baseline_stable",
+            "variant_survives",
+            "candidate_passes",
+            "candidate_assert_fails",
+            "inconclusive"
+          ]
+        },
+        "semantic_status": {
+          "enum": [
+            "gap_witness",
+            "defect_witness",
+            "behavioral_divergence",
+            "unresolved_policy",
+            "variant_already_caught",
+            "candidate_non_discriminating",
+            "invalid_oracle",
+            "inconclusive"
+          ]
+        }
+      },
+      "required": [
+        "base",
+        "replay_status",
+        "semantic_status",
+        "head_result",
+        "base_relation",
+        "positive_control",
+        "completion_state"
+      ],
+      "type": "object"
+    },
+    "subject": {
+      "properties": {
+        "scope": {
+          "properties": {
+            "quantifier": {
+              "enum": ["single", "tested_cases", "bounded"]
+            }
+          }
+        },
+        "snapshot": { "$ref": "envelope.schema.json#/$defs/gitSnapshot" }
+      }
+    }
+  },
+  "title": "Countergreen witness/2 replay evidence"
+}

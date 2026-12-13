@@ -1,0 +1,57 @@
+{
+  "schema": "countergreen.record/1",
+  "record_kind": "witness_replay",
+  "completion_state": "completed",
+  "owner_decision": null,
+  "disposition": "ephemeral",
+  "errors": [],
+  "revs": {
+    "base": "4c8318fc67b4c67010484492074aad7b25c80b41",
+    "head": "6a08b99d38f4fbc59549407c846ce723dbefcb71"
+  },
+  "variant": {
+    "present": false,
+    "patch_sha256": null,
+    "summary": null,
+    "touched_paths": []
+  },
+  "test_cmd": ["python3", "-m", "unittest", "discover", "-s", "tests"],
+  "candidate": {
+    "cmd": null,
+    "patch_sha256": null,
+    "summary": null,
+    "touched_paths": []
+  },
+  "expected_source": {
+    "kind": "owner_question",
+    "ref": null,
+    "quote": null,
+    "quote_verified": null
+  },
+  "repeats": 2,
+  "runs": {
+    "suite_on_head": {
+      "total": 2, "passed": 2, "failed": 0, "timed_out": 0,
+      "consistent": true, "exit_codes": [0, 0], "duration_ms": [91.2, 90.6],
+      "output_tail": "..\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nOK\n"
+    },
+    "suite_on_variant": null,
+    "candidate_on_head": null,
+    "candidate_on_variant": null
+  },
+  "witness_class": "unresolved_policy",
+  "reason": "owner_question",
+  "policy_question": {
+    "question": "When item 1 exists, should GET /items/01 resolve it or reject the noncanonical ID?",
+    "options": [
+      {
+        "label": "Accept leading zeros as an alias",
+        "acceptance_criterion": "GET /items/01 returns 200 and the same item representation as GET /items/1."
+      },
+      {
+        "label": "Reject leading zeros",
+        "acceptance_criterion": "GET /items/01 returns 400 for a noncanonical ID; GET /items/1 still returns item 1."
+      }
+    ]
+  }
+}

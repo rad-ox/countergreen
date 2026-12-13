@@ -1,0 +1,7 @@
+# Supply sandbox-visible Python, Cargo/Rust, offline CARGO_HOME/vendored deps,
+# and mount the pinned Countergreen reporters directory read-only; set max_output_bytes for large suites.
+name = "cargo-hermetic"
+argv = ["python3", "-B", "scripts/reporters/cargo_tap.py", "--", "cargo", "test", "--offline"]
+adapter = "tap"
+timeout_ms = 120000
+env_defaults = { TERM = "dumb", COLUMNS = "80", LC_ALL = "C.UTF-8", CARGO_TERM_COLOR = "never" }

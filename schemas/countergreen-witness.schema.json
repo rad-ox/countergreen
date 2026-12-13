@@ -1,0 +1,321 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "countergreen.witness/2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "rules_version", "owner_decision", "semantic_fingerprint", "disposition",
+    "subject", "policy", "oracle", "phases", "conclusion", "attachments"
+  ],
+  "properties": {
+    "schema": { "const": "countergreen.witness/2" },
+    "rules_version": { "const": "2" },
+    "owner_decision": { "type": "null" },
+    "semantic_fingerprint": { "$ref": "#/$defs/sha256" },
+    "disposition": { "enum": ["ephemeral", "generated"] },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base_rev", "head_rev", "base_tree_sha", "head_tree_sha", "from_working_tree",
+        "test_cmd", "candidate", "variant", "combined_cmd"
+      ],
+      "properties": {
+        "base_rev": { "$ref": "#/$defs/nullableGitSha" },
+        "head_rev": { "$ref": "#/$defs/nullableGitSha" },
+        "base_tree_sha": { "$ref": "#/$defs/nullableGitSha" },
+        "head_tree_sha": { "$ref": "#/$defs/nullableGitSha" },
+        "from_working_tree": { "type": "boolean" },
+        "test_cmd": { "$ref": "#/$defs/nonEmptyStrings" },
+        "candidate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cmd", "patch_sha256", "summary", "touched_paths", "control_test_ids"],
+          "properties": {
+            "cmd": { "$ref": "#/$defs/nullableStrings" },
+            "patch_sha256": { "$ref": "#/$defs/nullableSha256" },
+            "summary": { "$ref": "#/$defs/nullableString" },
+            "touched_paths": { "$ref": "#/$defs/strings" },
+            "control_test_ids": { "$ref": "#/$defs/strings" }
+          }
+        },
+        "variant": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["present", "patch_sha256", "summary", "touched_paths"],
+          "properties": {
+            "present": { "type": "boolean" },
+            "patch_sha256": { "$ref": "#/$defs/nullableSha256" },
+            "summary": { "$ref": "#/$defs/nullableString" },
+            "touched_paths": { "$ref": "#/$defs/strings" }
+          }
+        },
+        "combined_cmd": { "$ref": "#/$defs/nullableStrings" }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile_name", "source_sha256", "policy_sha256", "effective"],
+      "properties": {
+        "profile_name": { "$ref": "#/$defs/nullableString" },
+        "source_sha256": { "$ref": "#/$defs/nullableSha256" },
+        "policy_sha256": { "$ref": "#/$defs/sha256" },
+        "effective": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repeats", "timeout_ms", "whitespace_policy", "adapter",
+            "sandbox_profile", "sandbox_backend", "network_denied",
+            "require_combined", "require_base_attribution", "skip_base_candidate",
+            "strict_witness", "allow_candidate_paths", "max_output_bytes", "expect_failure"
+          ],
+          "properties": {
+            "repeats": { "$ref": "#/$defs/positiveInteger" },
+            "timeout_ms": { "$ref": "#/$defs/positiveInteger" },
+            "whitespace_policy": { "enum": ["verbatim", "normalized_ws"] },
+            "adapter": { "$ref": "#/$defs/adapter" },
+            "sandbox_profile": { "$ref": "#/$defs/sandboxProfile" },
+            "sandbox_backend": { "$ref": "#/$defs/sandboxBackend" },
+            "network_denied": { "type": "boolean" },
+            "require_combined": { "type": "boolean" },
+            "require_base_attribution": { "type": "boolean" },
+            "skip_base_candidate": { "type": "boolean" },
+            "strict_witness": { "type": "boolean" },
+            "allow_candidate_paths": { "$ref": "#/$defs/strings" },
+            "max_output_bytes": { "$ref": "#/$defs/positiveInteger" },
+            "expect_failure": { "$ref": "#/$defs/nullableString" }
+          }
+        }
+      }
+    },
+    "oracle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind", "ref", "blob_rev", "blob_path", "blob_sha256", "quote", "quote_verified",
+        "whitespace_policy", "selected_span", "source_relation", "policy_question"
+      ],
+      "properties": {
+        "kind": { "enum": ["spec", "doc", "reference_impl", "fixture", "metamorphic", "owner_question", "characterization"] },
+        "ref": { "$ref": "#/$defs/nullableString" },
+        "blob_rev": { "$ref": "#/$defs/nullableGitSha" },
+        "blob_path": { "$ref": "#/$defs/nullableString" },
+        "blob_sha256": { "$ref": "#/$defs/nullableSha256" },
+        "quote": { "$ref": "#/$defs/nullableString" },
+        "quote_verified": { "type": ["boolean", "null"] },
+        "whitespace_policy": { "enum": ["verbatim", "normalized_ws"] },
+        "selected_span": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["byte_start", "byte_end", "line_start", "line_end"],
+              "properties": {
+                "byte_start": { "$ref": "#/$defs/nonnegativeInteger" },
+                "byte_end": { "$ref": "#/$defs/nonnegativeInteger" },
+                "line_start": { "$ref": "#/$defs/positiveInteger" },
+                "line_end": { "$ref": "#/$defs/positiveInteger" }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "source_relation": { "enum": ["unchanged_blob", "unchanged_span", "changed_span", "absent", "unverified"] },
+        "policy_question": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["question", "options"],
+              "properties": {
+                "question": { "type": "string" },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["label", "acceptance_criterion"],
+                    "properties": {
+                      "label": { "type": "string" },
+                      "acceptance_criterion": { "type": "string" }
+                    }
+                  }
+                }
+              }
+            },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "phases": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "suite_on_head", "candidate_on_head", "suite_on_variant", "candidate_on_variant",
+        "combined_on_head", "combined_on_variant", "candidate_on_base"
+      ],
+      "properties": {
+        "suite_on_head": { "$ref": "#/$defs/nullablePhaseWitness" },
+        "candidate_on_head": { "$ref": "#/$defs/nullablePhaseWitness" },
+        "suite_on_variant": { "$ref": "#/$defs/nullablePhaseWitness" },
+        "candidate_on_variant": { "$ref": "#/$defs/nullablePhaseWitness" },
+        "combined_on_head": { "$ref": "#/$defs/nullablePhaseWitness" },
+        "combined_on_variant": { "$ref": "#/$defs/nullablePhaseWitness" },
+        "candidate_on_base": { "$ref": "#/$defs/nullablePhaseWitness" }
+      }
+    },
+    "conclusion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "replay_status", "semantic_status", "head_result", "variant_result",
+        "base_relation", "attribution", "positive_control", "completion_state",
+        "reason_code", "sandbox", "errors"
+      ],
+      "properties": {
+        "replay_status": { "enum": ["baseline_stable", "variant_survives", "candidate_passes", "candidate_assert_fails", "inconclusive"] },
+        "semantic_status": { "enum": ["gap_witness", "defect_witness", "behavioral_divergence", "unresolved_policy", "variant_already_caught", "candidate_non_discriminating", "invalid_oracle", "inconclusive"] },
+        "head_result": { "enum": ["pass", "defect_observed", "inconclusive", "not_run"] },
+        "variant_result": { "enum": ["discriminated", "already_caught", "non_discriminating", "not_applicable", "inconclusive"] },
+        "base_relation": { "enum": ["pass_on_base", "same_check_and_signature", "different_check_or_signature", "inventory_diverged", "symbol_absent_on_base", "base_runtime_error", "not_run"] },
+        "attribution": { "enum": ["introduced_candidate", "preexisting_candidate", "contract_change", "not_applicable", "unknown"] },
+        "positive_control": { "enum": ["passed", "failed", "not_provided"] },
+        "completion_state": { "enum": ["completed", "partial", "failed", "safely_aborted"] },
+        "reason_code": {
+          "enum": [
+            "candidate_rejected_head", "candidate_rejected_variant", "variant_already_caught",
+            "obligation_holds_on_head", "candidate_passed_variant", "owner_question",
+            "source_modified_by_head", "quote_not_verified", "expected_source_quote_too_short",
+            "expected_source_file_unreadable", "invalid_policy_question", "invalid_policy_option",
+            "insufficient_policy_options", "defect_witness_forbidden_for_source_kind",
+            "defect_witness_requires_source_ref_and_quote", "defect_witness_requires_verified_blob_quote",
+            "gap_witness_requires_verified_blob_quote", "patch_path_traversal_forbidden",
+            "candidate_patch_overlaps_variant_paths", "candidate_patch_modifies_non_test_file",
+            "variant_patch_modifies_test_suite", "baseline_already_red", "candidate_missing",
+            "defect_witness_requires_structured_adapter", "exception_requires_positive_control",
+            "positive_control_failed", "module_escaped_expected_tree", "sandbox_cleanup_failed",
+            "suite_on_head_missing", "suite_on_head_inconclusive", "candidate_on_head_missing",
+            "candidate_on_head_inconclusive", "suite_on_variant_missing", "suite_on_variant_inconclusive",
+            "candidate_on_variant_missing", "candidate_on_variant_inconclusive",
+            "combined_on_head_missing", "combined_on_variant_missing", "combined_suite_interference",
+            "combined_variant_mismatch", "suite_on_variant_inventory_mismatch",
+            "candidate_on_variant_inventory_mismatch", "invalid_phase_evidence",
+            "repo_root_missing", "repo_root_not_toplevel", "invalid_revision",
+            "git_repository_unavailable", "variant_patch_unreadable", "candidate_patch_unreadable",
+            "unsafe_scratch_directory", "replay_failed"
+          ]
+        },
+        "sandbox": { "$ref": "#/$defs/SandboxInfo" },
+        "errors": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "attachments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "rel_path", "sha256", "bytes", "required_for_strict"],
+        "properties": {
+          "role": { "enum": ["oracle_blob", "candidate_patch", "variant_patch", "output_tail"] },
+          "rel_path": { "type": "string", "minLength": 1 },
+          "sha256": { "$ref": "#/$defs/sha256" },
+          "bytes": { "$ref": "#/$defs/nonnegativeInteger" },
+          "required_for_strict": { "type": "boolean" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$" },
+    "nullableSha256": { "anyOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+    "gitSha": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" },
+    "nullableGitSha": { "anyOf": [{ "$ref": "#/$defs/gitSha" }, { "type": "null" }] },
+    "nullableString": { "type": ["string", "null"] },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "nonEmptyStrings": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "nullableStrings": { "anyOf": [{ "$ref": "#/$defs/strings" }, { "type": "null" }] },
+    "nonnegativeInteger": { "type": "integer", "minimum": 0 },
+    "positiveInteger": { "type": "integer", "minimum": 1 },
+    "adapter": { "enum": ["none", "pytest_junit", "vitest_json", "go_json", "tap"] },
+    "sandboxProfile": { "enum": ["local_trusted", "hermetic", "untrusted_pr"] },
+    "sandboxBackend": { "enum": ["worktree", "bwrap", "oci"] },
+    "SandboxInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "backend", "network_denied", "cleanup_verified"],
+      "properties": {
+        "profile": { "$ref": "#/$defs/sandboxProfile" },
+        "backend": { "$ref": "#/$defs/sandboxBackend" },
+        "network_denied": { "type": "boolean" },
+        "cleanup_verified": { "type": "boolean" }
+      }
+    },
+    "nullablePhaseWitness": { "anyOf": [{ "$ref": "#/$defs/PhaseWitness" }, { "type": "null" }] },
+    "PhaseWitness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adapter", "cached_observation", "sandbox", "module_provenance", "attempts"],
+      "properties": {
+        "adapter": { "$ref": "#/$defs/adapter" },
+        "cached_observation": { "type": "boolean" },
+        "sandbox": { "$ref": "#/$defs/SandboxInfo" },
+        "module_provenance": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["module", "kind", "resolved_path", "sha256", "in_expected_tree"],
+            "properties": {
+              "module": { "type": "string" },
+              "kind": { "enum": ["resolution_probe", "runtime_load"] },
+              "resolved_path": { "type": "string" },
+              "sha256": { "$ref": "#/$defs/sha256" },
+              "in_expected_tree": { "type": "boolean" }
+            }
+          }
+        },
+        "attempts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "exit_code", "timed_out", "signaled", "duration_ms", "outcome",
+              "executed_ids", "skipped_ids", "failed_checks", "error_detail"
+            ],
+            "properties": {
+              "exit_code": { "type": "integer" },
+              "timed_out": { "type": "boolean" },
+              "signaled": { "type": "boolean" },
+              "duration_ms": { "type": "number", "minimum": 0 },
+              "outcome": {
+                "enum": [
+                  "PASS", "ASSERT_FAIL", "EXCEPTION_FAIL", "ERROR", "SKIP",
+                  "ZERO_TESTS", "TIMEOUT", "INVENTORY_MISMATCH"
+                ]
+              },
+              "executed_ids": { "$ref": "#/$defs/strings" },
+              "skipped_ids": { "$ref": "#/$defs/strings" },
+              "failed_checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["test_id", "kind", "signature"],
+                  "properties": {
+                    "test_id": { "type": "string" },
+                    "kind": { "enum": ["assertion", "exception"] },
+                    "signature": { "type": "string" }
+                  }
+                }
+              },
+              "error_detail": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
