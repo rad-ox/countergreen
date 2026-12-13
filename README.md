@@ -111,9 +111,9 @@ python3 -B scripts/review_replay.py --cg-bin cg \
 
 ### Helper Scripts &amp; Starter Profiles
 
-- **Drivers:** [`cg_demo.py`](scripts/cg_demo.py) · [`review_replay.py`](scripts/review_replay.py) · [`worktree_snapshot.py`](scripts/worktree_snapshot.py) · [`cg_rust_scope.py`](scripts/cg_rust_scope.py) · [`export_evidence.py`](scripts/export_evidence.py) · [`replay_witness.py`](scripts/replay_witness.py) · [`stryker_triage.py`](scripts/stryker_triage.py) · [`budget_select.py`](scripts/budget_select.py)
+- **Drivers:** [`cg_demo.py`](scripts/cg_demo.py) · [`review_replay.py`](scripts/review_replay.py) · [`worktree_snapshot.py`](scripts/worktree_snapshot.py) · [`replay_witness.py`](scripts/replay_witness.py) · [`stryker_triage.py`](scripts/stryker_triage.py) · [`budget_select.py`](scripts/budget_select.py)
 - **Hermetic profiles:** [`pytest`](examples/runners/pytest-hermetic.toml) · [`vitest`](examples/runners/vitest-hermetic.toml) · [`go`](examples/runners/go-hermetic.toml) · [`cargo`](examples/runners/cargo-hermetic.toml) · [`node-test`](examples/runners/node-test-hermetic.toml) · [`v`](examples/runners/v-hermetic.toml) · TAP bridges ([Cargo](scripts/reporters/cargo_tap.py), [Node](scripts/reporters/node_test_tap.py), [V](scripts/reporters/v_test_tap.py))
-- **CI &amp; reference:** [Composite Action](action.yml) · [GitHub Actions Guide](docs/workflows/github-actions.md) · [Shadow CI Template](templates/workflows/countergreen-shadow.yml) · [Pilot Protocol](docs/pilot/S4-PILOT-PROTOCOL.md) · [Methods &amp; Epistemics](references/methods-and-epistemics.md) · [Record Schema](schemas/countergreen-record.schema.json) · Examples ([gap](examples/gap-witness.example.json), [policy](examples/open-policy-question.example.json)) · Optional [DRIFT handoff](references/drift-handoff.md) ([example](examples/drift-candidate-handoff.example.md))
+- **CI &amp; reference:** [Shadow CI Template](templates/workflows/countergreen-shadow.yml) · [Pilot Protocol](docs/pilot/S4-PILOT-PROTOCOL.md) · [Methods &amp; Epistemics](references/methods-and-epistemics.md) · [Record Schema](schemas/countergreen-record.schema.json) · Examples ([gap](examples/gap-witness.example.json), [policy](examples/open-policy-question.example.json)) · Optional [DRIFT handoff](references/drift-handoff.md) ([example](examples/drift-candidate-handoff.example.md))
 
 </details>
 
@@ -144,13 +144,13 @@ Each tool works standalone with zero cross-dependencies:
 
 <table>
   <tr>
-    <td align="center" width="16.6%"><a href="https://github.com/rad-ox/drift"><img src="https://raw.githubusercontent.com/rad-ox/drift/main/assets/icon.svg" width="36" height="36" alt="DRIFT" /><br /><strong>DRIFT</strong></a><br /><sub>Behaviour-contract release gate</sub></td>
-    <td align="center" width="16.6%"><img src="assets/icon.svg" width="36" height="36" alt="Countergreen" /><br /><strong>Countergreen</strong><br /><sub><em>You are here</em></sub></td>
-    <td align="center" width="16.6%"><a href="https://github.com/rad-ox/assertide"><img src="https://raw.githubusercontent.com/rad-ox/assertide/main/assets/icon.svg" width="36" height="36" alt="Assertide" /><br /><strong>Assertide</strong></a><br /><sub>Scoped claim verification</sub></td>
-    <td align="center" width="16.6%"><a href="https://github.com/rad-ox/keelpin"><img src="https://raw.githubusercontent.com/rad-ox/keelpin/main/assets/icon.svg" width="36" height="36" alt="Keelpin" /><br /><strong>Keelpin</strong></a><br /><sub>Dependency behavior locks</sub></td>
-    <td align="center" width="16.6%"><a href="https://github.com/rad-ox/riskweir"><img src="https://raw.githubusercontent.com/rad-ox/riskweir/main/assets/icon.svg" width="36" height="36" alt="Riskweir" /><br /><strong>Riskweir</strong></a><br /><sub>Sequential statistical eval gate</sub></td>
-    <td align="center" width="16.6%"><a href="https://github.com/rad-ox/tarebeam"><img src="https://raw.githubusercontent.com/rad-ox/tarebeam/main/assets/icon.svg" width="36" height="36" alt="Tarebeam" /><br /><strong>Tarebeam</strong></a><br /><sub>Agent Skill trace evaluation</sub></td>
+    <td align="center" valign="top" width="16.6%"><a href="https://github.com/rad-ox/drift"><img src="https://raw.githubusercontent.com/rad-ox/drift/main/assets/icon.svg" width="36" height="36" alt="DRIFT" /><br /><strong>DRIFT</strong></a><br /><sub>Contract gate</sub></td>
+    <td align="center" valign="top" width="16.6%"><img src="assets/icon.svg" width="36" height="36" alt="Countergreen" /><br /><strong>Countergreen</strong><br /><sub><em>You are here</em></sub></td>
+    <td align="center" valign="top" width="16.6%"><a href="https://github.com/rad-ox/assertide"><img src="https://raw.githubusercontent.com/rad-ox/assertide/main/assets/icon.svg" width="36" height="36" alt="Assertide" /><br /><strong>Assertide</strong></a><br /><sub>Claim checks</sub></td>
+    <td align="center" valign="top" width="16.6%"><a href="https://github.com/rad-ox/keelpin"><img src="https://raw.githubusercontent.com/rad-ox/keelpin/main/assets/icon.svg" width="36" height="36" alt="Keelpin" /><br /><strong>Keelpin</strong></a><br /><sub>Upgrade locks</sub></td>
+    <td align="center" valign="top" width="16.6%"><a href="https://github.com/rad-ox/riskweir"><img src="https://raw.githubusercontent.com/rad-ox/riskweir/main/assets/icon.svg" width="36" height="36" alt="Riskweir" /><br /><strong>Riskweir</strong></a><br /><sub>Stat eval gate</sub></td>
+    <td align="center" valign="top" width="16.6%"><a href="https://github.com/rad-ox/tarebeam"><img src="https://raw.githubusercontent.com/rad-ox/tarebeam/main/assets/icon.svg" width="36" height="36" alt="Tarebeam" /><br /><strong>Tarebeam</strong></a><br /><sub>Skill evals</sub></td>
   </tr>
 </table>
 
-[MIT License](LICENSE) · [Editions](EDITIONS.md) · [Contributing](.github/CONTRIBUTING.md) · [Security](.github/SECURITY.md)
+[MIT License](LICENSE) · [Editions](EDITIONS.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
