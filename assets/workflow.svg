@@ -28,10 +28,10 @@
   <rect x="0.75" y="0.75" width="1198.5" height="338.5" rx="9.5" fill="none" stroke="#2E3237" stroke-width="1.5" />
 
   <!-- ==================== 1. TOPLINE CARTOGRAPHIC HEADER ==================== -->
-  <g class="mono" font-size="11" font-weight="600" letter-spacing="1.1">
+  <g class="mono" font-size="12" font-weight="600" letter-spacing="0.8">
     <rect x="32" y="19" width="7" height="7" rx="1.5" fill="#34D399" />
-    <text x="48" y="26.5" fill="#34D399">I V  ·  COUNTERFACTUAL REVIEW PIPELINE</text>
-    <text x="1168" y="26.5" text-anchor="end" fill="#9A9891" letter-spacing="0.9">ORIENT → FALSIFY → REPLAY → VERIFY</text>
+    <text x="48" y="26.5" fill="#34D399">IV · COUNTERFACTUAL REVIEW PIPELINE</text>
+    <text x="1168" y="26.5" text-anchor="end" fill="#9A9891" letter-spacing="0.7">ORIENT → FALSIFY → REPLAY → VERIFY</text>
   </g>
 
   <!-- Horizon scale -->
@@ -112,59 +112,59 @@
   <!-- ==================== STAGE 01: ORIENT ONCE ==================== -->
   <g>
     <text x="44" y="76" class="sans" font-size="28" font-weight="500" fill="#34D399" fill-opacity="0.54" letter-spacing="-1">01</text>
-    <text x="86" y="66" class="mono" font-size="10.5" font-weight="600" fill="#34D399" letter-spacing="0.9">TURN 1 · ORIENT</text>
-    <text x="86" y="84" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">Intake &amp; Baseline</text>
+    <text x="86" y="66" class="mono" font-size="12" font-weight="600" fill="#34D399" letter-spacing="0.7">TURN 1 · ORIENT</text>
+    <text x="86" y="86" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">Intake &amp; Baseline</text>
 
     <circle cx="168" cy="144" r="18" fill="#181B1F" stroke="#2A7A5E" stroke-width="1.2" />
     <circle cx="168" cy="144" r="11" fill="#11241E" stroke="#34D399" stroke-width="1.4" />
     <circle cx="168" cy="144" r="4" fill="#34D399" />
 
-    <rect x="42" y="184" width="252" height="92" rx="6" fill="#202328" stroke="#383B3D" stroke-width="1" />
-    <text x="56" y="205" class="mono" font-size="11.5" font-weight="600" fill="#EEECE6">BASE spans + callee_consumers</text>
-    <text x="56" y="224" class="sans" font-size="12.5" fill="#B6B2A8">&lt;= 3 KiB brief + diff + HEAD suite</text>
-    <rect x="56" y="238" width="224" height="24" rx="4" fill="#181B1F" stroke="#224E3E" stroke-width="1" />
-    <text x="66" y="254" class="mono" font-size="11" fill="#34D399">$ cg intake --as md</text>
+    <rect x="42" y="182" width="252" height="96" rx="6" fill="#202328" stroke="#383B3D" stroke-width="1" />
+    <text x="54" y="204" class="mono" font-size="12" font-weight="600" fill="#EEECE6">BASE spans + siblings</text>
+    <text x="54" y="225" class="sans" font-size="13" fill="#B6B2A8">&lt;= 3 KiB brief + diff + suite</text>
+    <rect x="54" y="239" width="228" height="25" rx="4" fill="#181B1F" stroke="#224E3E" stroke-width="1" />
+    <text x="64" y="256" class="mono" font-size="12" fill="#34D399">$ cg intake --as md</text>
   </g>
 
   <!-- ==================== STAGE 02: FALSIFY HEAD-FIRST ==================== -->
   <g>
     <text x="332" y="76" class="sans" font-size="28" font-weight="500" fill="#F59E0B" fill-opacity="0.56" letter-spacing="-1">02</text>
-    <text x="374" y="66" class="mono" font-size="10.5" font-weight="600" fill="#F59E0B" letter-spacing="0.9">STAGE 02 · FALSIFY</text>
-    <text x="374" y="84" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">HEAD-First Hypothesis</text>
+    <text x="374" y="66" class="mono" font-size="12" font-weight="600" fill="#F59E0B" letter-spacing="0.7">STAGE 02 · FALSIFY</text>
+    <text x="374" y="86" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">HEAD-First Hypothesis</text>
 
     <circle cx="456" cy="144" r="22" fill="none" stroke="#9A681C" stroke-width="0.9" opacity="0.55" />
     <polygon points="442,126 474,144 442,162" fill="#231D14" stroke="#F59E0B" stroke-width="1.6" stroke-linejoin="round" />
     <circle cx="454" cy="144" r="3.5" fill="#F59E0B" />
 
-    <rect x="330" y="184" width="252" height="92" rx="6" fill="#202328" stroke="#5C4728" stroke-width="1" />
-    <text x="344" y="205" class="mono" font-size="11.5" font-weight="600" fill="#F59E0B">defect &gt; policy &gt; gap</text>
-    <text x="344" y="224" class="sans" font-size="12.5" fill="#B6B2A8">R1/R2/R3 · siblings before any exit</text>
-    <rect x="344" y="238" width="224" height="24" rx="4" fill="#181B1F" stroke="#5C4728" stroke-width="1" />
-    <text x="354" y="254" class="mono" font-size="11" fill="#F59E0B">clean PR → 2-turn completed</text>
+    <rect x="330" y="182" width="252" height="96" rx="6" fill="#202328" stroke="#5C4728" stroke-width="1" />
+    <text x="342" y="204" class="mono" font-size="12" font-weight="600" fill="#F59E0B">defect &gt; policy &gt; gap</text>
+    <text x="342" y="225" class="sans" font-size="13" fill="#B6B2A8">R1/R2/R3 · check siblings</text>
+    <rect x="342" y="239" width="228" height="25" rx="4" fill="#181B1F" stroke="#5C4728" stroke-width="1" />
+    <text x="352" y="256" class="mono" font-size="12" fill="#F59E0B">clean PR → 2-turn exit</text>
   </g>
 
   <!-- ==================== STAGE 03: HERMETIC REPLAY ==================== -->
   <g>
     <text x="620" y="76" class="sans" font-size="28" font-weight="500" fill="#FB7185" fill-opacity="0.60" letter-spacing="-1">03</text>
-    <text x="662" y="66" class="mono" font-size="10.5" font-weight="600" fill="#FB7185" letter-spacing="0.9">TURN 3 · REPLAY</text>
-    <text x="662" y="84" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">Isolated Witness Replay</text>
+    <text x="662" y="66" class="mono" font-size="12" font-weight="600" fill="#FB7185" letter-spacing="0.7">TURN 3 · REPLAY</text>
+    <text x="662" y="86" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">Isolated Witness Replay</text>
 
     <circle cx="744" cy="144" r="18" fill="#181B1F" stroke="#9F3B4D" stroke-width="1.2" />
     <circle cx="744" cy="144" r="11" fill="#28151A" stroke="#FB7185" stroke-width="1.4" />
     <circle cx="744" cy="144" r="4" fill="#FB7185" />
 
-    <rect x="618" y="184" width="252" height="92" rx="6" fill="#202328" stroke="#5C2B36" stroke-width="1" />
-    <text x="632" y="205" class="mono" font-size="11.5" font-weight="600" fill="#EEECE6">bwrap --unshare-net · -count=1</text>
-    <text x="632" y="224" class="sans" font-size="12.5" fill="#B6B2A8">Pinned <tspan class="mono" font-size="11.5" fill="#FB7185">--oracle</tspan> + trapped cleanup</text>
-    <rect x="632" y="238" width="224" height="24" rx="4" fill="#181B1F" stroke="#5C2B36" stroke-width="1" />
-    <text x="642" y="254" class="mono" font-size="11" fill="#FB7185">$ review_replay.py --oracle ...</text>
+    <rect x="618" y="182" width="252" height="96" rx="6" fill="#202328" stroke="#5C2B36" stroke-width="1" />
+    <text x="630" y="204" class="mono" font-size="12" font-weight="600" fill="#EEECE6">bwrap --unshare-net</text>
+    <text x="630" y="225" class="sans" font-size="13" fill="#B6B2A8">Pinned <tspan class="mono" font-size="12" fill="#FB7185">--oracle</tspan> + cleanup</text>
+    <rect x="630" y="239" width="228" height="25" rx="4" fill="#181B1F" stroke="#5C2B36" stroke-width="1" />
+    <text x="640" y="256" class="mono" font-size="12" fill="#FB7185">$ review_replay.py</text>
   </g>
 
   <!-- ==================== STAGE 04: DUAL VERIFY ==================== -->
   <g>
     <text x="908" y="76" class="sans" font-size="28" font-weight="500" fill="#58DCC3" fill-opacity="0.54" letter-spacing="-1">04</text>
-    <text x="950" y="66" class="mono" font-size="10.5" font-weight="600" fill="#58DCC3" letter-spacing="0.9">TURN 4 · VERIFY</text>
-    <text x="950" y="84" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">V ↔ MIT Parity Card</text>
+    <text x="950" y="66" class="mono" font-size="12" font-weight="600" fill="#58DCC3" letter-spacing="0.7">TURN 4 · VERIFY</text>
+    <text x="950" y="86" class="sans" font-size="16.5" font-weight="500" fill="#EEECE6" letter-spacing="-0.3">V ↔ MIT Parity Card</text>
 
     <circle cx="1032" cy="144" r="28" fill="none" stroke="#67978C" stroke-width="0.9" stroke-dasharray="2 8" opacity="0.65">
       <animateTransform attributeName="transform" type="rotate" from="0 1032 144" to="360 1032 144" dur="24s" repeatCount="indefinite" />
@@ -176,17 +176,17 @@
     </circle>
     <circle cx="1032" cy="144" r="1.6" fill="#1C584E" />
 
-    <rect x="906" y="184" width="252" height="92" rx="6" fill="#192422" stroke="#2A7166" stroke-width="1.2" />
-    <text x="920" y="205" class="mono" font-size="11.5" font-weight="600" fill="#58DCC3">● V == MIT · CARD RENDERED</text>
-    <text x="920" y="224" class="sans" font-size="12.5" fill="#B6B2A8">Human owner decides; zero repo edits</text>
-    <rect x="920" y="238" width="224" height="24" rx="4" fill="#102926" stroke="#58DCC3" stroke-width="1" />
-    <text x="930" y="254" class="mono" font-size="11" font-weight="600" fill="#70F6D9">owner_decision: null</text>
+    <rect x="906" y="182" width="252" height="96" rx="6" fill="#192422" stroke="#2A7166" stroke-width="1.2" />
+    <text x="918" y="204" class="mono" font-size="12" font-weight="600" fill="#58DCC3">● V == MIT · CARD READY</text>
+    <text x="918" y="225" class="sans" font-size="13" fill="#B6B2A8">Human decides; zero edits</text>
+    <rect x="918" y="239" width="228" height="25" rx="4" fill="#102926" stroke="#58DCC3" stroke-width="1" />
+    <text x="928" y="256" class="mono" font-size="12" font-weight="600" fill="#70F6D9">owner_decision: null</text>
   </g>
 
   <!-- ==================== 3. FOOTER GUARDRAIL BAR ==================== -->
   <line x1="24" y1="292" x2="1176" y2="292" stroke="#383B3D" stroke-width="1" />
-  <g class="mono" font-size="11.5">
-    <text x="32" y="318" fill="#FB7185" font-weight="600">× COUNTERGREEN GUARD <tspan fill="#9A9891" font-weight="400">/ REJECTS MODIFIED ORACLE · UNSTRUCTURED DEFECT · INVENTORY DROP · REPORT OVER LIMIT</tspan></text>
-    <text x="1168" y="318" text-anchor="end" fill="#58DCC3" font-weight="600">● V == MIT <tspan fill="#9A9891" font-weight="400">/ record/1 + receipt/1</tspan></text>
+  <g class="mono" font-size="12">
+    <text x="32" y="319" fill="#FB7185" font-weight="600">× GUARD <tspan fill="#9A9891" font-weight="400">/ REJECTS EDITED ORACLE · INVENTORY DROP · STREAM OVER LIMIT</tspan></text>
+    <text x="1168" y="319" text-anchor="end" fill="#58DCC3" font-weight="600">● V == MIT <tspan fill="#9A9891" font-weight="400">/ record/1 + receipt/1</tspan></text>
   </g>
 </svg>

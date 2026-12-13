@@ -60,7 +60,8 @@ Green checkmarks only prove existing tests did not fail — not that they covere
 
 Standalone use requires **zero mandatory TOML configuration** — `.countergreen/*.toml` profiles are opt-in. Neither Stryker nor DRIFT is required, and `.drift/` never triggers a handoff. Start with [`SKILL.md`](SKILL.md) (turn-minimized 2–4 turn workflow, `< 2,500` tokens):
 
-1. **Orient once (Turn 1):** Run `cg intake --repo-root "$REPO" --base-ref "$BASE" --head-ref "$HEAD" --as md` (`<= 3 KiB` brief with unchanged BASE quotes, changed-function context, sibling callers, and suite coverage signals), scoped `git diff`, and the baseline suite.
+1. **Orient once (Turn 1):** Run `cg intake --repo-root "$REPO" \
+  --base-ref "$BASE" --head-ref "$HEAD" --as md` (`<= 3 KiB` brief with unchanged BASE quotes, changed-function context, sibling callers, and suite coverage signals), scoped `git diff`, and the baseline suite.
 2. **Probe `HEAD` first (Stage 2):** Check for real defects first, then unsettled policy questions, and only then suite gaps — deriving expected behavior from the unchanged BASE source before comparing revisions.
 3. **One-shot isolated replay (Turn 3):** Stage the candidate test in a trapped temp directory (`TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT`) and run [`scripts/review_replay.py`](scripts/review_replay.py) with `--oracle PATH:LINE` and a fresh external `--out-dir`.
 4. **Dual-verified report (Turn 4):** Report directly from stdout JSON (`verified_parity`, `witness_class`, `attribution`, `reason`, `phases`) and the rendered review card (`owner_decision: null`).
@@ -70,14 +71,14 @@ Standalone use requires **zero mandatory TOML configuration** — `.countergreen
 ## Quick Start
 
 ```sh
-# 1. Install cg + MIT skill, verifier, scripts & schemas (verified via SHA256SUMS)
+# 1. Install cg + MIT skill, verifier & schemas (SHA256SUMS verified)
 ./install.sh
 cg doctor --json
 
 # 2. Orient on any green base..head diff (zero TOML required)
 cg intake --repo-root "$REPO" --base-ref "$BASE" --head-ref "$HEAD" --as md
 
-# 3. Replay one candidate against an unchanged BASE oracle line with V ↔ MIT parity
+# 3. Replay one candidate against an unchanged BASE oracle (V ↔ MIT)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 cat <<'EOF' > "$TMP/test_candidate.py"
 # minimal distinguishing assertion
