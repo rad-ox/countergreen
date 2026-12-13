@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,23 +23,24 @@ OPTIONS = (
     "test_cmd", "candidate_patch", "candidate_cmd", "variant_patch", "variant_summary",
     "candidate_summary", "adapter", "sandbox_profile", "expected_source_kind",
     "expected_source_ref", "expected_source_quote", "policy_question", "repeats", "timeout",
-    "expect_failure", "config", "runner", "cache_dir",
+    "expect_failure", "receipt_version", "config", "runner", "policy_sig", "trust_root",
+    "signer_identity", "cache_dir",
 )
 
 
-def check_hermetic_home_paths(args, repo):
-    if args.sandbox_profile != "hermetic":
+def check_hermetic_home_paths(sandbox_profile, command_argvs, mount_ro, repo):
+    if sandbox_profile != "hermetic":
         return
     home = Path.home().resolve()
     mounts = []
-    for spec in args.mount_ro:
+    for spec in mount_ro:
         host, sep, _ = spec.partition(":")
         if sep and host:
             mounts.append(Path(host).expanduser().resolve())
-    for raw_cmd in (args.test_cmd, args.candidate_cmd):
-        if not raw_cmd:
+    for tokens in command_argvs:
+        if not tokens:
             continue
-        for token in shlex.split(raw_cmd):
+        for token in tokens:
             candidate = token.partition("=")[2] if "=" in token and not token.startswith(("/", "~")) else token
             if not candidate.startswith(("/", "~/")):
                 continue
@@ -66,6 +68,73 @@ def check_hermetic_home_paths(args, repo):
                         f"hermetic bwrap hides user-home path {candidate!r}; pass --mount-ro "
                         "or use --sandbox-profile local_trusted on an owner-authorized checkout"
                     )
+
+
+def external_policy_file(path, protected, flag):
+    resolved = file_path(path)
+    if any(resolved.is_relative_to(root) for root in protected):
+        raise ValueError(
+            f"{flag} must be outside the candidate checkout and its Git directories "
+            "(refusing to load candidate-repo config as trusted policy)"
+        )
+    return resolved
+
+
+def policy_setting(policy, key):
+    entry = policy.get(key)
+    if isinstance(entry, dict) and entry.get("origin") not in (None, "unset"):
+        return True, entry.get("value")
+    return False, None
+
+
+def inspect_external_policy(cg, args, protected):
+    if args.runner is not None and args.config is None:
+        raise ValueError("--runner requires --config")
+    if args.config is None:
+        return None, None, {}, None
+
+    config_path = external_policy_file(args.config, protected, "--config")
+    runner_path = external_policy_file(args.runner, protected, "--runner") if args.runner is not None else None
+    policy_sig = external_policy_file(args.policy_sig, protected, "--policy-sig") if args.policy_sig is not None else None
+    trust_root = external_policy_file(args.trust_root, protected, "--trust-root") if args.trust_root is not None else None
+
+    sibling_runners = []
+    if runner_path is None:
+        runners_dir = config_path.parent / "runners"
+        if runners_dir.is_dir():
+            for candidate in sorted(runners_dir.iterdir()):
+                if candidate.name.endswith(".toml"):
+                    sibling_runners.append(external_policy_file(candidate, protected, "--config sibling runner"))
+
+    doctor_cmd = [cg, "doctor", "--config", str(config_path), "--json"]
+    if runner_path is not None:
+        doctor_cmd.extend(("--runner", str(runner_path)))
+    if policy_sig is not None:
+        doctor_cmd.extend(("--policy-sig", str(policy_sig)))
+    if trust_root is not None:
+        doctor_cmd.extend(("--trust-root", str(trust_root)))
+    if args.signer_identity is not None:
+        doctor_cmd.extend(("--signer-identity", args.signer_identity))
+    doctor = subprocess.run(doctor_cmd, capture_output=True, check=False, timeout=30)
+    if doctor.returncode != 0:
+        detail = doctor.stderr.decode(errors="replace").strip() or doctor.stdout.decode(errors="replace").strip()
+        raise ValueError(f"invalid external policy or runner (exit {doctor.returncode}): {detail}")
+    doctor_doc = json_object(doctor.stdout)
+    policy = doctor_doc.get("policy") if isinstance(doctor_doc.get("policy"), dict) else {}
+
+    selected_runner = None
+    if runner_path is not None:
+        selected_runner = tomllib.loads(runner_path.read_text(encoding="utf-8"))
+    elif sibling_runners and not policy_setting(policy, "governance.signed_policy_required")[1]:
+        loaded = [tomllib.loads(path.read_text(encoding="utf-8")) for path in sibling_runners]
+        if len(loaded) == 1:
+            selected_runner = loaded[0]
+        elif args.test_cmd is not None:
+            explicit = shlex.split(args.test_cmd)
+            matches = [entry for entry in loaded if entry.get("argv") == explicit]
+            if len(matches) == 1:
+                selected_runner = matches[0]
+    return config_path, runner_path, policy, selected_runner
 
 
 def git(repo, *args):
@@ -158,7 +227,21 @@ def new_file(path, data):
         stream.write(data)
 
 
-def resolve_oracle_shorthand(repo, base, spec):
+ASCII_WS = " \t\r\n\v\f"
+
+
+def check_quote_length(quote, label, receipt_version=1):
+    if len(quote.strip(ASCII_WS).encode("utf-8")) < 8:
+        raise ValueError(f"{label} has fewer than 8 trimmed UTF-8 bytes")
+    if receipt_version != 2 and len(quote.strip()) < 8:
+        raise ValueError(
+            f"CG-E006: legacy_quote_incompatible: {label} has >=8 UTF-8 bytes but fewer than 8 "
+            "Unicode characters required by countergreen.record/1; pick a quote of at least 8 characters "
+            "or pass --receipt-version 2"
+        )
+
+
+def resolve_oracle_shorthand(repo, base, spec, receipt_version=1):
     path, sep, raw_line = spec.rpartition(":")
     if not sep or not path or not raw_line.isdigit() or int(raw_line) < 1:
         raise ValueError(f"--oracle must be PATH:LINE with a positive 1-based line number, got {spec!r}")
@@ -168,9 +251,8 @@ def resolve_oracle_shorthand(repo, base, spec):
     lines = git(repo, "show", f"{base}:{path}").splitlines()
     if line_no > len(lines):
         raise ValueError(f"--oracle line {line_no} out of range for {path!r} ({len(lines)} lines)")
-    quote = lines[line_no - 1].decode("utf-8").strip()
-    if len(quote.encode("utf-8")) < 8:
-        raise ValueError(f"--oracle line {path}:{line_no} has fewer than 8 trimmed UTF-8 bytes")
+    quote = lines[line_no - 1].decode("utf-8").strip(ASCII_WS)
+    check_quote_length(quote, f"--oracle line {path}:{line_no}", receipt_version)
     return path, quote, f"{base}:{path}:{line_no}"
 
 
@@ -262,44 +344,88 @@ def review(args):
     has_variant = bool(args.variant_patch or args.variant_file)
     if args.expected_source_kind == "owner_question" and (has_candidate or has_variant):
         raise ValueError("owner_question does not execute a candidate or variant; omit candidate/variant flags")
-    if has_candidate and not has_variant and args.expected_source_kind != "owner_question" and args.adapter == "none":
-        raise ValueError(
-            "strict defect replay requires a structured --adapter (pytest_junit, vitest_json, go_json, or tap), not 'none'"
-        )
 
     cg = file_path(args.cg_bin or Path(shutil.which("cg") or ROOT / ".build" / "cg"))
     if not os.access(cg, os.X_OK):
         raise ValueError(f"cg is not executable: {cg}")
     verifier = file_path(args.verifier_bin)
     verifier_argv = [sys.executable, "-B", verifier] if verifier.suffix == ".py" else [verifier]
+    config_path, runner_path, policy, selected_runner = inspect_external_policy(cg, args, protected)
+
+    has_cfg_profile, cfg_profile = policy_setting(policy, "sandbox.profile")
+    effective_profile = (
+        args.sandbox_profile if args.sandbox_profile is not None
+        else (cfg_profile if has_cfg_profile and isinstance(cfg_profile, str) else "local_trusted")
+    )
+    runner_adapter = selected_runner.get("adapter") if isinstance(selected_runner, dict) else None
+    effective_adapter = (
+        args.adapter if args.adapter is not None
+        else (runner_adapter if isinstance(runner_adapter, str) else "none")
+    )
+    runner_argv = selected_runner.get("argv") if isinstance(selected_runner, dict) else None
+    effective_test_argv = (
+        shlex.split(args.test_cmd) if args.test_cmd is not None
+        else (list(runner_argv) if isinstance(runner_argv, list) and runner_argv else None)
+    )
+    if effective_test_argv is None:
+        raise ValueError("--test-cmd is required unless supplied by --config/--runner")
+    if has_candidate and not has_variant and args.expected_source_kind != "owner_question" and effective_adapter == "none":
+        raise ValueError(
+            "strict defect replay requires a structured --adapter (pytest_junit, vitest_json, go_json, or tap), not 'none'"
+        )
+
     head = commit(repo, args.head_ref)
     base = commit(repo, args.base_ref) if args.base_ref else None
-    check_hermetic_home_paths(args, repo)
+    candidate_argv = shlex.split(args.candidate_cmd) if args.candidate_cmd else None
+    check_hermetic_home_paths(effective_profile, (effective_test_argv, candidate_argv), args.mount_ro, repo)
 
     blob_rev = None
     blob_path = args.expected_source_blob_path
     source_quote = args.expected_source_quote
     source_ref = args.expected_source_ref
+    receipt_version = args.receipt_version or 1
     if args.oracle:
         if not base:
             raise ValueError("--oracle requires --base-ref")
-        blob_path, source_quote, default_ref = resolve_oracle_shorthand(repo, base, args.oracle)
+        blob_path, source_quote, default_ref = resolve_oracle_shorthand(repo, base, args.oracle, receipt_version)
         blob_rev = base
         if not source_ref:
             source_ref = default_ref
-    elif source_quote is not None and len(source_quote.strip().encode("utf-8")) < 8:
-        raise ValueError("--expected-source-quote must have at least 8 trimmed UTF-8 bytes")
+    elif source_quote is not None:
+        check_quote_length(source_quote, "--expected-source-quote", receipt_version)
+
+    has_cfg_repeats, _ = policy_setting(policy, "replay.repeats")
+    has_cfg_timeout_ms, _ = policy_setting(policy, "replay.timeout_ms")
+    has_cfg_timeout_secs, _ = policy_setting(policy, "replay.timeout_secs")
+    has_cfg_max_output, _ = policy_setting(policy, "sandbox.max_output_bytes")
+    has_cfg_base_attr, cfg_base_attr = policy_setting(policy, "replay.require_base_attribution")
+    effective_repeats = args.repeats if args.repeats is not None else (
+        2 if (args.config is None or not has_cfg_repeats) else None
+    )
+    effective_timeout = args.timeout if args.timeout is not None else (
+        60 if (args.config is None or (not has_cfg_timeout_ms and not has_cfg_timeout_secs and selected_runner is None))
+        else None
+    )
+    cli_adapter = args.adapter if args.adapter is not None else ("none" if args.config is None else None)
+    cli_profile = args.sandbox_profile if args.sandbox_profile is not None else (
+        "local_trusted" if args.config is None else None
+    )
 
     replay = [cg, "replay", "--strict-receipt", "--repo-root", repo, "--head-ref", head]
     if base:
         replay.extend(("--base-ref", base))
+    overrides = {
+        "expected_source_quote": source_quote,
+        "expected_source_ref": source_ref,
+        "adapter": cli_adapter,
+        "sandbox_profile": cli_profile,
+        "repeats": effective_repeats,
+        "timeout": effective_timeout,
+        "config": config_path,
+        "runner": runner_path,
+    }
     for key in OPTIONS:
-        if key == "expected_source_quote":
-            value = source_quote
-        elif key == "expected_source_ref":
-            value = source_ref
-        else:
-            value = getattr(args, key)
+        value = overrides[key] if key in overrides else getattr(args, key)
         if isinstance(value, Path) and key != "cache_dir":
             value = file_path(value)
         elif key == "cache_dir" and value is not None:
@@ -310,22 +436,27 @@ def review(args):
         replay.extend(("--policy-option", option))
     for mount in args.mount_ro:
         replay.extend(("--mount-ro", mount))
+    for key in args.env_pass:
+        replay.extend(("--env-pass", key))
     for item in args.env_set:
         replay.extend(("--env-set", item))
     max_output = args.max_output_bytes
-    if max_output is None and args.adapter in ("go_json", "tap"):
+    if max_output is None and effective_adapter in ("go_json", "tap") and not has_cfg_max_output:
         max_output = STREAM_DEFAULT_MAX_OUTPUT_BYTES
     if max_output is not None:
         replay.extend(("--max-output-bytes", str(max_output)))
-    require_base = args.require_base_attribution
-    if require_base is None:
-        require_base = bool(base and has_candidate)
-    if require_base:
+    if args.require_base_attribution is True:
         if not base:
             raise ValueError("--require-base-attribution requires --base-ref")
         replay.append("--require-base-attribution")
     elif args.require_base_attribution is False and base:
         replay.append("--skip-base-candidate")
+    elif args.require_base_attribution is None:
+        if has_cfg_base_attr:
+            if cfg_base_attr is True and not base:
+                raise ValueError("--require-base-attribution requires --base-ref")
+        elif base and has_candidate:
+            replay.append("--require-base-attribution")
 
     if blob_path:
         if blob_rev is None:
@@ -369,7 +500,8 @@ def review(args):
             dest.hardlink_to(work / dest.name)
         record_raw, receipt_raw = record.read_bytes(), receipt.read_bytes()
         record_doc, receipt_doc = json_object(record_raw), json_object(receipt_raw)
-        for document, schema in ((record_doc, "countergreen.record/1"), (receipt_doc, "countergreen.receipt/1")):
+        expected_receipt_schema = f"countergreen.receipt/{receipt_version}"
+        for document, schema in ((record_doc, "countergreen.record/1"), (receipt_doc, expected_receipt_schema)):
             if document.get("schema") != schema or document.get("owner_decision", False) is not None:
                 raise ValueError(f"invalid envelope or non-null owner decision for {schema}")
         evidence = ["--record", record, "--receipt", receipt]
@@ -389,7 +521,7 @@ def review(args):
             raise ValueError("verification did not return matching successful results")
 
         md = run(cg, "verify", *evidence, "--as", "md")
-        if md.returncode or b"\nOwner decision: null (human authority required)\n" not in md.stdout:
+        if md.returncode or b"\nOwner decision: null" not in md.stdout:
             raise ValueError(f"review card invalid (V={md.returncode})")
         new_file(card, md.stdout)
 
@@ -432,7 +564,7 @@ def review(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    for name in ("repo-root", "out-dir", "cg-bin", "config", "cache-dir"):
+    for name in ("repo-root", "out-dir", "cg-bin", "config", "runner", "policy-sig", "trust-root", "cache-dir"):
         parser.add_argument("--" + name, type=Path, required=name in ("repo-root", "out-dir"))
     for kind in ("candidate", "variant"):
         inputs = parser.add_mutually_exclusive_group()
@@ -442,21 +574,24 @@ def main(argv=None):
     for name in ("base-ref", "head-ref", "test-cmd", "candidate-cmd", "variant-summary",
                  "candidate-summary", "expected-source-ref", "expected-source-quote",
                  "expected-source-blob-rev", "expected-source-blob-path", "policy-question",
-                 "runner"):
-        parser.add_argument("--" + name, required=name in ("head-ref", "test-cmd"))
+                 "signer-identity"):
+        parser.add_argument("--" + name, required=name == "head-ref")
     parser.add_argument("--oracle", metavar="PATH:LINE",
                         help="shorthand for an unchanged BASE blob path + 1-based quote line")
     parser.add_argument("--expected-source-kind", required=True, choices=(
         "spec", "doc", "reference_impl", "fixture", "metamorphic", "owner_question", "characterization",
     ))
-    parser.add_argument("--adapter", default="none", choices=("pytest_junit", "vitest_json", "go_json", "tap", "none"))
-    parser.add_argument("--sandbox-profile", choices=("local_trusted", "hermetic"), default="local_trusted")
+    parser.add_argument("--adapter", choices=("pytest_junit", "vitest_json", "go_json", "tap", "none"))
+    parser.add_argument("--sandbox-profile", choices=("local_trusted", "hermetic"))
     parser.add_argument("--policy-option", action="append", default=[], metavar="LABEL::CRITERION")
     parser.add_argument("--mount-ro", action="append", default=[], metavar="HOST:GUEST")
+    parser.add_argument("--env-pass", action="append", default=[], metavar="KEY")
     parser.add_argument("--env-set", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--expect-failure", help="required failure_signature substring for strict candidate failure")
-    parser.add_argument("--repeats", type=int, default=2)
-    parser.add_argument("--timeout", type=float, default=60, help="seconds per replay attempt")
+    parser.add_argument("--receipt-version", type=int, choices=(1, 2),
+                        help="receipt contract version (1=default receipt/1, 2=receipt/2 property-aware attribution)")
+    parser.add_argument("--repeats", type=int)
+    parser.add_argument("--timeout", type=float, help="seconds per replay attempt")
     parser.add_argument("--max-output-bytes", type=int, help="native per-attempt capture limit")
     parser.add_argument("--require-base-attribution", action=argparse.BooleanOptionalAction,
                         help="require attribution (default: on when both base and candidate are given)")
@@ -466,11 +601,16 @@ def main(argv=None):
         parser.error("--oracle cannot be combined with --expected-source-blob-rev, --expected-source-blob-path, or --expected-source-quote")
     if bool(args.expected_source_blob_rev) != bool(args.expected_source_blob_path):
         parser.error("--expected-source-blob-rev and --expected-source-blob-path must be supplied together")
-    if not 1 <= args.repeats <= 2**31 - 1 or not math.isfinite(args.timeout) or not 0 < args.timeout <= 9e12:
-        parser.error("--repeats and --timeout must be positive and within native replay limits")
+    if args.repeats is not None and not 1 <= args.repeats <= 2**31 - 1:
+        parser.error("--repeats must be positive and within native replay limits")
+    if args.timeout is not None and (not math.isfinite(args.timeout) or not 0 < args.timeout <= 9e12):
+        parser.error("--timeout must be positive and within native replay limits")
     if args.max_output_bytes is not None and not 1 <= args.max_output_bytes <= 16 * 1024 * 1024:
         parser.error("--max-output-bytes must be between 1 byte and 16 MiB")
-    if not args.test_cmd.strip() or (args.candidate_cmd is not None and not args.candidate_cmd.strip()):
+    if args.test_cmd is None and args.config is None:
+        parser.error("--test-cmd is required unless --config supplies a runner profile")
+    if (args.test_cmd is not None and not args.test_cmd.strip()) or (
+            args.candidate_cmd is not None and not args.candidate_cmd.strip()):
         parser.error("test commands must not be empty")
     if any(not all(part.strip() for part in option.partition("::")[::2]) for option in args.policy_option):
         parser.error("--policy-option requires LABEL::CRITERION")

@@ -11,7 +11,7 @@ version=
 if [ -f "$here/VERSION" ]; then
 	version=$(tr -d ' \t\r\n' < "$here/VERSION")
 fi
-version=${COUNTERGREEN_VERSION:-${version:-0.2.2}}
+version=${COUNTERGREEN_VERSION:-${version:-0.2.3}}
 
 prefix=$HOME/.local
 skills_dir=$HOME/.copilot/skills
@@ -169,14 +169,23 @@ run mkdir -p "$bin_dir" "$share_dir"
 run install -m 755 "$src_dir/bin/cg" "$bin_dir/cg"
 
 if [ "$dry" = 1 ]; then
-	printf '  [dry-run] sync Open Integration Surface (SKILL.md, verifier/, scripts/, schemas/, references/, examples/, templates/, assets/) -> %s\n' "$share_dir"
+	printf '  [dry-run] sync Open Integration Surface (SKILL.md, action.yml, community docs, docs/, verifier/, scripts/, schemas/, references/, examples/, templates/, assets/) -> %s\n' "$share_dir"
 else
 	rm -rf "$share_dir" && mkdir -p "$share_dir"
-	for item in LICENSE LICENSE-BINARY VERSION README.md EDITIONS.md CONTRIBUTING.md \
-		CODE_OF_CONDUCT.md SECURITY.md CHANGELOG.md SKILL.md install.sh \
+	for item in LICENSE LICENSE-BINARY VERSION README.md EDITIONS.md SKILL.md install.sh action.yml \
 		assets references schemas examples templates verifier scripts docs evals; do
 		if [ -e "$src_dir/$item" ]; then
 			cp -R "$src_dir/$item" "$share_dir/$item"
+		fi
+	done
+	for item in .github/CODE_OF_CONDUCT.md .github/CONTRIBUTING.md .github/SECURITY.md \
+		docs/CHANGELOG.md; do
+		if [ -f "$src_dir/$item" ]; then
+			mkdir -p "$share_dir/${item%/*}"
+			cp "$src_dir/$item" "$share_dir/$item"
+		elif [ -f "$src_dir/${item##*/}" ]; then
+			# Preserve links in release archives that predate the move.
+			cp "$src_dir/${item##*/}" "$share_dir/"
 		fi
 	done
 fi

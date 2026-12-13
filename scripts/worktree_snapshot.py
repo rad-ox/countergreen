@@ -43,7 +43,16 @@ def snapshot(repo_root: Path, *, tracked_only: bool = False) -> dict:
 
     head_proc = git(repo, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}", check=False)
     if head_proc.returncode != 0:
-        raise ValueError("worktree snapshot requires an existing HEAD commit")
+        sym = git(repo, "symbolic-ref", "--short", "-q", "HEAD", check=False)
+        branch = sym.stdout.strip() if sym.returncode == 0 else ""
+        location = f" (branch {branch!r} has an unborn HEAD)" if branch else ""
+        raise ValueError(
+            f"worktree snapshot requires an existing HEAD commit{location}: "
+            "Countergreen refuses an empty-tree BASE because an empty tree contains no unchanged "
+            "specification or interface (violating source_modified_by_head: false). "
+            "Remedy: create at least one local BASE commit with the pinned specification/interface "
+            "(no push required) before taking a worktree snapshot."
+        )
     parent = head_proc.stdout.strip()
     head_tree = git(repo, "rev-parse", "--verify", f"{parent}^{{tree}}").stdout.strip()
 

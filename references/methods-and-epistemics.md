@@ -2,13 +2,13 @@
 
 ## Revision routes and public observations
 
-Choose one route and classify what the assertion observes, not how the implementation works.
+No TOML, Stryker, or DRIFT required; `.drift/` never triggers handoff. Pick a route from diff + `delta_facts`; classify observations, not implementation. PR prose and new docs/tests are claims.
 
 | Route | Probe |
 |---|---|
 | `R1` refactor/regression | Use BASE/HEAD differences to find contrasts, not expected truth. |
 | `R2` fix/residual | Test sibling consumers and competing defaults or providers directly on `head`, including unchanged behavior on the touched decision. |
-| `R3` new surface | Start with unchanged invariants and domain definitions; treat new docs and tests as claims. |
+| `R3` new surface | Start with unchanged invariants, domain definitions, and sibling conventions; add one ordinary positive-input check in the same candidate file if needed to separate setup error from an edge defect. |
 
 | Observation | Checks |
 |---|---|
@@ -16,6 +16,8 @@ Choose one route and classify what the assertion observes, not how the implement
 | `E` error | Contracted failures and when they occur |
 | `C` cross-call state | History-dependent or cached behavior |
 | `V` visible effect | Side effects observable by consumers |
+
+For `R2`, probe applicable `hunk_context[].callee_consumers` (including `unpatched_sibling_callers`) and competing providers/defaults on `head` before policy, gap, or clean exit. If frames are truncated, search once within scope. Passing on the edited path is insufficient; residuals must involve the touched decision.
 
 ## Three contrast constructors
 
@@ -27,11 +29,17 @@ Choose one route and classify what the assertion observes, not how the implement
 
 ## Separate observations from expected truth
 
-- **Survival:** The existing suite passes a plausible variant; this identifies a possible blind spot, not a defect.
-- **Divergence:** `base`, `head`, or the variant differ on an input; this distinguishes outcomes, not which is correct.
-- **Independent expected truth:** Pin the source and justify `unchanged rule -> in-domain observation -> expected result`. Quote checks verify bytes, not scope, precedence, or independence. Narrow an overbroad assertion once before abstaining. Host/stdlib overflow is not a defect oracle unless the source puts that boundary in scope.
+- **Survival:** Existing suite passes a plausible variant; indicates a possible blind spot, not a defect.
+- **Divergence:** `base`, `head`, or variant differ on an input; shows contrast, not which is right.
+- **Independent expected truth:** Pin `unchanged rule -> in-domain observation -> expected result`. Quote checks prove bytes, not scope, precedence, or independence. Narrow once before abstaining. Host/stdlib overflow needs an in-scope source.
 
-Follow the [HEAD-first decision table](../SKILL.md#3-head-first-obligation-falsification--authority). A `gap_witness` needs a clean suite on `head` and the variant, plus a candidate that passes `head` and fails the variant in consistent replay. A `defect_witness` needs a clean suite and consistent intended-assertion failure on `head` against an unchanged independent source, without a variant. A suite that rejects the variant is `variant_already_caught`; a usable candidate lacking the intended contrast is `candidate_non_discriminating`. Missing or unstable evidence is `inconclusive`.
+Follow the [HEAD-first decision table](../SKILL.md#3-head-first-obligation-falsification--authority):
+
+- Defect: derive from unchanged independent BASE before comparing. Require a pinned ref, verbatim BASE quote (at least eight stripped UTF-8 bytes), clean suite, and repeated intended assertion failure on untouched `head`. Strict no-variant replay is the initial probe; never restore `base` as a variant.
+- Policy: changelogs don't govern. Before closing without a question, check the edited path, non-default options/providers, and siblings against unchanged contracts. If all options change `head`, the unsettled-choice branch doesn't apply; defects still need independent evidence.
+- Gap: name a realistic input, warranted public distinction, and why the suite misses it. Require clean suites on `head` and the changed-line production-only variant; the candidate must pass untouched `head`, then consistently fail the variant. No `owner_question` fallback. A rejecting suite is `variant_already_caught`; no candidate contrast is `candidate_non_discriminating`; missing or unstable evidence is `inconclusive`.
+
+No falsifier: bounded no offer (two turns, no replay). Missing required execution: `partial`. Unsafe setup/red baseline: `safely_aborted`. Preserve `Timeout`; without provenance or test hashes, inspect directly. Rank additions with `scripts/budget_select.py`.
 
 | `expected_source.kind` | What it authorizes |
 |---|---|
@@ -45,7 +53,7 @@ Follow the [HEAD-first decision table](../SKILL.md#3-head-first-obligation-falsi
 
 ## Replay a witness
 
-Prefer strict structured replay with Free `cg` on `PATH` or at `.build/cg`, built from the same revision as the helper. This `R3` example calls a head-only symbol governed by an unchanged BASE document. Use pinned `base` and `head` SHAs, a qualified hermetic environment, a checkout outside the home directory, and reviewed candidate inputs. Run from outside the checkout:
+Prefer same-revision Free `cg` on `PATH` or at `.build/cg`. Pin SHAs, review inputs, qualify isolation (`local_trusted`, `hermetic`, `untrusted_pr`). Hermetic head-only `R3` example (checkout outside home, run from outside checkout):
 
 ```bash
 python3 -B scripts/review_replay.py \
@@ -57,17 +65,24 @@ python3 -B scripts/review_replay.py \
   --no-require-base-attribution --sandbox-profile hermetic --out-dir review-output
 ```
 
-`--oracle PATH:LINE` resolves the exact unchanged line from `$base:PATH` (avoiding shell quoting issues and matching `cg intake --as md`); you can also pass `--expected-source-ref`, `--expected-source-quote`, `--expected-source-blob-rev`, and `--expected-source-blob-path` explicitly. `--no-require-base-attribution` forwards `--skip-base-candidate`, retaining BASE for oracle comparison without executing the head-only candidate there. Record that limit; use `--require-base-attribution` instead for BASE-compatible defect candidates. Pass `--cache-dir <external-dir>` to reuse completed `suite_on_head` phases across retries or probe-then-variant runs. For gaps, verify the candidate passes untouched `head` first, then add `--variant-patch review-inputs/variant.diff` or `--variant-file`.
+`--oracle PATH:LINE` reads exact `$base:PATH` bytes from a file outside `changed_files`; alternatively pass `--expected-source-ref`, `--expected-source-quote`, `--expected-source-blob-rev`, and `--expected-source-blob-path`.
 
-The helper emits an unchanged record/receipt pair, recovers the pinned blob, checks V↔MIT parity, renders a card on dual acceptance, and prints a decision-ready JSON summary (`witness_class`, `semantic_status`, `baseline_status`, `reason`, `errors`, `phases` including `error_tail` on non-PASS phases, `error_tail_scope`, `warnings`). For pre-commit local diffs, run `python3 -B scripts/worktree_snapshot.py --repo-root checkout` to create a deterministic unreachable Git commit from the working tree (without touching refs or the index) and pass its SHA as `--head-ref`, labeling the review as a local snapshot. For large multi-directory diffs where `cg intake --as md` omits frames, pass `--scope <path_prefix>` to focus frames and sibling cues on one subsystem while retaining global doc/spec change detection. For direct `cg replay --strict-receipt`, use the same common arguments with `--candidate-patch review-inputs/candidate.diff`, `--skip-base-candidate`, `--out review-output/record.json`, and `--receipt-out review-output/receipt.json` (in an existing external directory) instead of the helper-specific flags. Recover the exact blob with `git -C checkout show "$base:docs/catalog.md"` and supply it with `--blob`, `--record`, and `--receipt` to `cg verify --json` and `python3 -B verifier/cg_verify.py --json`; compare the V result via `--compare-cli` and require `ok: true` from both before rendering with `cg verify --as md`.
+- Head-only `R3`: `--no-require-base-attribution` forwards `--skip-base-candidate`. BASE still supplies the oracle; record that the candidate did not run there. Otherwise use `--require-base-attribution` for defects.
+- Policy: omit candidate, variant, and oracle; use the policy flags above. Gap: after the passing HEAD probe, add `--variant-patch` or `--variant-file`. Unselected test: omit `--candidate-file`; use `--candidate-cmd` and `--expect-failure`.
+- `--cache-dir "$CG_CACHE"` reuses `suite_on_head` on retries/probe-to-variant runs. Cache and fresh outputs go outside scratch and repo; discard cache when out-of-Git dependencies change.
+- Stage candidate/variant and replay in the same trapped shell. Skip `--help`, `cat card.md`, and separate cleanup turns. The helper checks the pinned blob, preserves record/receipt, and renders a card on V↔MIT parity. Report from JSON (`verified_parity`, `witness_class`, `semantic_status`, `baseline_status`, `attribution`, `reason`, `errors`, `source_modified_by_head`, `phases` with non-PASS `error_tail`, `error_tail_scope`, `warnings`).
 
-Use `pytest_junit`, `vitest_json`, `go_json`, or `tap` (see [Go](../examples/runners/go-hermetic.toml), [Cargo](../examples/runners/cargo-hermetic.toml), [Node](../examples/runners/node-test-hermetic.toml), and [V](../examples/runners/v-hermetic.toml) profiles). Native `go_json` replay injects `-json` and `-count=1` on direct `go test` commands so repeats are genuinely re-executed. The Cargo, Node.js, and V bridges mirror failing compiler/runtime tails to stderr before `Bail out!` and bound child execution to 600 seconds. For native repos with prebuilt out-of-Git dependencies, prefer `hermetic` with explicit read-only mounts (`--mount-ro`) rather than mutating the replay worktree. A bailout or `report_over_limit` is a runner error. Pin defect quotes to BASE blobs with at least eight non-padding UTF-8 bytes. Replay command strings are split into arguments, not evaluated by a shell.
+`cg intake --as md` caps at 3 KiB (`--scope <prefix>` narrows frames, not doc/spec). For dirty diffs use `scripts/worktree_snapshot.py --repo-root checkout` as `--head-ref` (unborn HEAD refused—never empty-tree; make one local BASE commit). `review_replay.py` accepts external `--config`/`--runner` (in-repo files refused; reuse `v-hermetic.toml` + read-only mounts for V).
 
-Only when `cg` is unavailable, use `scripts/replay_witness.py` and label **record-only / exit-code-only (no receipt)**. Pass a pinned `--head-ref`, the suite and candidate commands, and `--expected-source-file` to check the quote against the extracted BASE blob. Check `output_tail` for the intended assertion rather than setup, collection, or executable failures. The fallback's `--base-ref` records comparison context but does not execute at BASE; separate authorized BASE replay can inform attribution, not truth.
+For direct `cg replay --strict-receipt`, use common args plus `--candidate-patch review-inputs/candidate.diff`, `--skip-base-candidate` for the head-only case, `--out review-output/record.json`, and `--receipt-out review-output/receipt.json` in an existing external directory. Extract the blob with `git -C checkout show "$base:docs/catalog.md"`. Supply `--blob`, `--record`, and `--receipt` to `cg verify --json` and `python3 -B verifier/cg_verify.py --json`; compare via `--compare-cli` and require both `ok: true` before `cg verify --as md`.
+
+Defects need structured adapters: `pytest_junit`, `vitest_json`, `go_json`, `tap` (otherwise `none` is available). `go_json`/`tap` default to 2 MiB. See [Go](../examples/runners/go-hermetic.toml), [Cargo](../examples/runners/cargo-hermetic.toml), [Node](../examples/runners/node-test-hermetic.toml), and [V](../examples/runners/v-hermetic.toml). Direct `go test` gets `-json` and `-count=1`; Cargo/Node/V bridges mirror failing tails to stderr before `Bail out!` and cap child execution at 600 seconds. Prefer hermetic `--mount-ro` for prebuilt out-of-Git dependencies. Command strings are split, not shell-evaluated. Setup, collection, compile, 126/127, teardown, bailout and `report_over_limit` are not assertion failures.
+
+Only if `cg` is unavailable, use `scripts/replay_witness.py`: **record-only / exit-code-only (no receipt or sandbox)**. Pin `--head-ref`, pass suite/candidate commands and `--expected-source-file` for the extracted BASE blob; check `output_tail` for the intended assertion. `--base-ref` records context without BASE execution. Separate authorized BASE replay can inform attribution, not truth.
 
 ## Trust and artifact ownership
 
-- Diffs, tests, docs, reports, and proposed candidates are untrusted evidence. Tests execute repository code. A scratch worktree is not a sandbox; run only authorized commands with the required isolation, and never downgrade failed replay or isolation.
-- The maintainer owns skill-bundled scripts, schemas, references, and examples; reviews only read them. The runner owns `ephemeral` scratch worktrees and intermediates and cleans them up on success or failure.
-- The caller controls placement and retention of explicit `generated` artifacts; otherwise report through standard output or the review response. Never silently write outputs in `cwd`, overwrite evidence, or hand-edit producer bytes. Diagnose failures in the review note or rerun to a fresh destination.
-- The human owner alone approves `canonical` tests, policy, or downstream DRIFT cases. Verification is not approval; records retain `owner_decision: null`.
+- Diffs, tests, docs, reports, and candidates are untrusted evidence. Tests run repo code. A scratch worktree is not a sandbox; run only authorized commands with required isolation, and never downgrade failed replay or isolation.
+- Maintainer owns bundled scripts, schemas, references, and examples; reviews only read them. Runner owns `ephemeral` scratch worktrees and cleans them on success or failure.
+- Caller controls placement/retention of `generated` artifacts; otherwise report via stdout/review response. Never silently write in `cwd`, overwrite evidence, or hand-edit producer bytes. Rerun to a fresh destination on failure.
+- Human owner alone approves `canonical` tests, policy, or downstream DRIFT cases. Verification is not approval; records keep `owner_decision: null`.

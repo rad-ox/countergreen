@@ -105,17 +105,40 @@ mechanical evidence only, not external maintainer participation.
 ## Pre-registered S4 → S5 decision
 
 Record one row per eligible PR: proof status and semantic status, whether a
-candidate was offered, the maintainer's disposition, elapsed **human** review
-minutes added by Countergreen, and any unauthorized edit or merge. Count parity
-as matching V/MIT results on emitted witness pairs and log dual acceptance
-separately because two rejects can agree. Log eligible no-offer PRs without
-inventing a witness. A missing or incomplete pair for an offered witness is an
-evidence failure, not a no-offer review.
+candidate was offered, the maintainer's single-choice disposition
+(`accepted_test`, `confirmed_defect`, `intended_behavior`, `rejected`, or
+`pending`), elapsed **human** review minutes added by Countergreen (report
+missing times explicitly — never impute them to `0`), and any unauthorized edit
+or merge. Keep **confirmed defects** separate from **test adoption**:
+deduplicate multiple witnesses of the same underlying defect, report confirmed
+defects per 100 eligible PRs, and break them down by attribution
+(`introduced_candidate`, `preexisting_candidate`, `unknown`).
+
+Count evidence completeness separately across distinct denominators: expected
+pairs, received pairs, coherent pairs, `V ↔ MIT` parity, and dual acceptance
+(because two rejects can agree). Log eligible no-offer PRs without inventing a
+witness. A missing or incomplete pair for an offered witness is an evidence
+failure, not a no-offer review. Report **95% Wilson confidence intervals**
+alongside every point estimate and pre-registered threshold so sample
+uncertainty stays visible (for example, `10/20 = 50%` carries a Wilson 95% CI
+of `29.9%–70.1%`).
+
 Runner median and nearest-rank p95 are machine wall time per job (replay,
-verification and rendering), not a proxy for human review time. Snapshot
-checks compare Git status, HEAD, and worktrees; they do not prove absence of
-transient changes, ignored-file writes, or remote effects. Check access and PR
-audit logs separately for unauthorized activity.
+verification and rendering), not a proxy for human review time. For human
+attention cost, report the median **across all eligible PRs** AND separately
+**across PRs with an offer or finding** (so numerous zero-minute no-offer PRs
+cannot mask laborious offer reviews). Snapshot checks compare Git status, HEAD,
+and worktrees; they do not prove absence of transient changes, ignored-file
+writes, or remote effects. Check access and PR audit logs separately for
+unauthorized activity.
+
+**Internal non-gating omission audit (`rad-ox` side, zero maintainer burden):**
+independently review a pre-registered random sample of `min(N, max(5, ceil(0.2 * N)))`
+eligible no-offer PRs (stratified by repository/route) and run a 30–60 day
+retrospective check for follow-up bug fixes or reverts touching the same files.
+Do not impose silent-sample auditing on external OSS maintainers, and do not
+interpret `0/5` omissions as proof of high recall (Wilson 95% upper bound is
+`43.4%`).
 
 Promote only if **all** gates hold:
 
@@ -123,10 +146,10 @@ Promote only if **all** gates hold:
 |---|---|
 | Independent adoption | At least **2 external maintainers** install without assistance |
 | Eligible reviews | At least **20 PRs**, targeting **30** during the 14-day pilot |
-| Human test acceptance | At least **50%** of distinct offered candidate tests are accepted by maintainers; pending responses remain in the denominator |
-| Added human review time | Median **≤ 5 min/PR** across eligible PRs; collect times before making a promotion claim |
+| Human test acceptance | At least **50%** of distinct offered candidate tests are accepted by maintainers (report with Wilson 95% CI and confirmed defects separately); pending responses remain in the denominator |
+| Added human review time | Median **≤ 5 min/PR** across eligible PRs (report separately for offered PRs and disclose missing times); collect times before making a promotion claim |
 | Authority | **0** unauthorized edits or merges |
-| Evidence | **100%** V↔MIT parity and dual acceptance on every emitted witness pair; eligible no-offer PRs are logged without manufacturing gaps |
+| Evidence | **100%** pair coherence, V↔MIT parity, and dual acceptance on every emitted witness pair; eligible no-offer PRs are logged without manufacturing gaps |
 
 No offers means acceptance is unknown, not 100%. Any missing gate freezes S5.
 If acceptance is **below 25%** or there are **zero external repositories after

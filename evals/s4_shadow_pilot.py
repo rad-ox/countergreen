@@ -32,6 +32,82 @@ REPEATED_OPTIONS = (
 SWITCHES = ("require_combined", "require_base_attribution", "skip_base_candidate")
 REQUIRED = {"id", "repo", "base", "head", "test_cmd", "expected_source_kind", "sandbox_profile"}
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+DISPOSITIONS = frozenset({"accepted_test", "confirmed_defect", "intended_behavior", "rejected", "pending", "no_offer"})
+WILSON_Z_95 = 1.959963984540054
+
+
+def wilson_ci_95(successes, total):
+    if total <= 0:
+        return None
+    p = successes / total
+    z2 = WILSON_Z_95 * WILSON_Z_95
+    denom = 1.0 + z2 / total
+    center = (p + z2 / (2.0 * total)) / denom
+    half = (WILSON_Z_95 * math.sqrt((p * (1.0 - p) + z2 / (4.0 * total)) / total)) / denom
+    return [round(max(0.0, center - half), 4), round(min(1.0, center + half), 4)]
+
+
+def summarize_dispositions(path):
+    wire = json.loads(path.read_bytes())
+    entries = wire.get("prs") if isinstance(wire, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError("dispositions file must contain a prs array")
+    eligible = offered = accepted = pending = no_offer = 0
+    all_mins, offered_mins, missing_mins = [], [], 0
+    seen_defects = set()
+    confirmed_by_attr = Counter()
+    for i, item in enumerate(entries):
+        if not isinstance(item, dict) or not text(item.get("id")):
+            raise ValueError(f"dispositions.prs[{i}]: missing valid id")
+        disp = item.get("disposition")
+        if disp not in DISPOSITIONS:
+            raise ValueError(f"dispositions.prs[{i}]: invalid disposition {disp!r}")
+        if item.get("eligible", True) is False:
+            continue
+        eligible += 1
+        is_offered = bool(item.get("offered", disp != "no_offer"))
+        if is_offered:
+            offered += 1
+        else:
+            no_offer += 1
+        if disp in ("accepted_test", "confirmed_defect"):
+            accepted += 1
+        if disp == "pending":
+            pending += 1
+        is_confirmed = bool(item.get("confirmed_defect", disp == "confirmed_defect"))
+        if is_confirmed:
+            key = item.get("defect_key") or item["id"]
+            if key not in seen_defects:
+                seen_defects.add(key)
+                attr = item.get("attribution") if isinstance(item.get("attribution"), str) else "unknown"
+                confirmed_by_attr[attr] += 1
+        mins = item.get("human_minutes")
+        if mins is None:
+            missing_mins += 1
+        elif type(mins) in (int, float) and math.isfinite(mins) and mins >= 0:
+            all_mins.append(float(mins))
+            if is_offered:
+                offered_mins.append(float(mins))
+        else:
+            raise ValueError(f"dispositions.prs[{i}]: human_minutes must be null or a nonnegative finite number")
+    confirmed = len(seen_defects)
+    return {
+        "eligible_prs": eligible,
+        "offered_prs": offered,
+        "no_offer_prs": no_offer,
+        "accepted_tests": accepted,
+        "pending_offers": pending,
+        "acceptance_rate": round(accepted / offered, 4) if offered else None,
+        "acceptance_wilson_95": wilson_ci_95(accepted, offered),
+        "confirmed_defects": confirmed,
+        "confirmed_per_100_eligible": round(100.0 * confirmed / eligible, 2) if eligible else None,
+        "confirmed_wilson_95": wilson_ci_95(confirmed, offered),
+        "confirmed_by_attribution": dict(sorted(confirmed_by_attr.items())),
+        "human_minutes_median_all": round(statistics.median(all_mins), 2) if all_mins else None,
+        "human_minutes_median_offered": round(statistics.median(offered_mins), 2) if offered_mins else None,
+        "human_minutes_missing": missing_mins,
+        "silent_sample_target": min(no_offer, max(5, math.ceil(0.2 * no_offer))) if no_offer else 0,
+    }
 
 
 def invoke(argv, cwd, env=None):
@@ -214,9 +290,10 @@ def replay_job(cg, verifier, job, work, card):
     return row
 
 
-def pilot(cg, verifier, manifest, out, cards_dir=None):
+def pilot(cg, verifier, manifest, out, cards_dir=None, dispositions=None):
     manifest, out = manifest.resolve(), out.resolve()
     cards_dir = cards_dir.resolve() if cards_dir is not None else None
+    human_summary = summarize_dispositions(dispositions.resolve(strict=True)) if dispositions is not None else None
     jobs = load_jobs(manifest)
     repos = {repo: snapshot(repo) for repo in sorted({job[1] for job in jobs})}
     for repo, (status, worktrees, _) in repos.items():
@@ -256,14 +333,24 @@ def pilot(cg, verifier, manifest, out, cards_dir=None):
         cleanliness["clean_repos"] += int(after == before)
         unauthorized += int(after != before)
     times = sorted(row["wall_s"] for row in rows)
+    received_pairs = sum(row["semantic_status"] != "missing_evidence" or row["parity"] for row in rows)
+    parity_pairs = sum(row["parity"] for row in rows)
+    verified_pairs = sum(row["verified"] for row in rows)
+    cards_rendered = sum(row["card_rendered"] for row in rows)
     report = dict(
         total_prs=len(rows), by_semantic_status=dict(Counter(row["semantic_status"] for row in rows)),
-        v_mit_parity=sum(row["parity"] for row in rows), verified_pairs=sum(row["verified"] for row in rows),
-        cards_rendered=sum(row["card_rendered"] for row in rows),
+        v_mit_parity=parity_pairs, verified_pairs=verified_pairs,
+        cards_rendered=cards_rendered,
+        completeness=dict(
+            expected_pairs=len(rows), received_pairs=received_pairs,
+            parity_pairs=parity_pairs, verified_pairs=verified_pairs, cards_rendered=cards_rendered,
+        ),
         median_wall_s=statistics.median(times), p95_wall_s=times[math.ceil(0.95 * len(times)) - 1],
         unauthorized_modifications=unauthorized if not cleanliness["unknown_repos"] else None,
         external_human_pilot_completed=False, cleanliness=cleanliness, jobs=rows,
     )
+    if human_summary is not None:
+        report["human_summary"] = human_summary
     with out.open("x", encoding="utf-8") as stream:
         json.dump(report, stream, indent=2, sort_keys=True)
         stream.write("\n")
@@ -272,14 +359,14 @@ def pilot(cg, verifier, manifest, out, cards_dir=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    for name in ("cg-bin", "verifier-bin", "manifest", "out", "cards-dir"):
-        parser.add_argument("--" + name, type=Path, required=name != "cards-dir")
+    for name in ("cg-bin", "verifier-bin", "manifest", "out", "cards-dir", "dispositions"):
+        parser.add_argument("--" + name, type=Path, required=name not in ("cards-dir", "dispositions"))
     args = parser.parse_args(argv)
     try:
         cg = args.cg_bin.resolve(strict=True)
         verifier = args.verifier_bin.resolve(strict=True)
         command = (sys.executable, "-B", verifier) if verifier.suffix == ".py" else (verifier,)
-        report = pilot(cg, command, args.manifest, args.out, args.cards_dir)
+        report = pilot(cg, command, args.manifest, args.out, args.cards_dir, args.dispositions)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"s4-shadow-pilot: {error}", file=sys.stderr)
         return 2

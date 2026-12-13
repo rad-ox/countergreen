@@ -15,6 +15,8 @@ import sys
 
 RECORD = "countergreen.record/1"
 RECEIPT = "countergreen.receipt/1"
+RECEIPT_V2 = "countergreen.receipt/2"
+RECEIPT_SCHEMAS = (RECEIPT, RECEIPT_V2)
 COMPLETIONS = "completed partial failed safely_aborted"
 SOURCES = "spec doc reference_impl fixture metamorphic owner_question characterization"
 INDEPENDENT_SOURCES = {"spec", "doc", "reference_impl", "fixture", "metamorphic"}
@@ -115,6 +117,8 @@ BUDGET = dict(
 )
 PHASE = dict(COUNTS, adapter=" ".join(ADAPTERS), outcome="PASS ASSERT_FAIL " + NON_ASSERTION,
              test_ids=STRINGS, failure_signature=str)
+PHASE_V2 = dict(PHASE, executed_test_ids=STRINGS, skipped_test_ids=STRINGS,
+                failed_test_ids=STRINGS, attempt_inventories_stable=bool)
 RECEIPT_SHAPE = dict(
     schema=RECEIPT, record_sha256=(DIGEST, lambda value: value == ""), policy_sha256=(DIGEST, NULL),
     rules_version="1", owner_decision=NULL, replay_status=("baseline_stable variant_survives "
@@ -129,6 +133,13 @@ RECEIPT_SHAPE = dict(
     sandbox=dict(profile="local_trusted hermetic untrusted_pr", backend="worktree bwrap oci",
                  network_denied=bool, cleanup_verified=bool),
     errors=STRINGS,
+)
+RECEIPT_V2_SHAPE = dict(
+    RECEIPT_SHAPE,
+    schema=RECEIPT_V2, rules_version="2",
+    attribution_evidence=dict(expect_failure=TEXT, base_matches_property=(bool, NULL),
+                              head_failed_test_ids=STRINGS, base_failed_test_ids=STRINGS),
+    phases=dict.fromkeys(PHASES, (PHASE_V2, NULL)),
 )
 
 
@@ -377,18 +388,184 @@ def verify_blob(oracle, blob, errors):
     check(matched, errors, "oracle.quote not found under oracle.whitespace_policy")
 
 
+def parse_requested_line(ref):
+    if not isinstance(ref, str):
+        return 0
+    trimmed = ref.strip(" \t\r\n")
+    if not trimmed:
+        return 0
+    m = re.search(r"#L([1-9][0-9]*)$", trimmed)
+    if m and int(m.group(1)) <= 100_000_000:
+        return int(m.group(1))
+    prefix, sep, tail = trimmed.rpartition(":")
+    if sep and prefix and not prefix.endswith("://") and ("/" in prefix or "." in prefix):
+        if tail.isdigit() and 0 < int(tail) <= 100_000_000:
+            return int(tail)
+    return 0
+
+
 def oracle_match(oracle, blob):
-    quote = oracle["quote"].encode("utf-8")
-    first = blob.find(quote)
-    line = blob.count(b"\n", 0, first) + 1 if first >= 0 else "normalized"
+    quote_str = oracle["quote"]
+    req_line = parse_requested_line(oracle.get("ref"))
+    if not quote_str or not blob:
+        return 0, 0, 0, False
     if oracle["whitespace_policy"] == "normalized_ws":
-        occurrences = normalized_ws(blob.decode("utf-8")).count(normalized_ws(oracle["quote"]))
-    else:
-        occurrences = blob.count(quote)
-    return line, occurrences
+        norm_quote = normalized_ws(quote_str).encode("utf-8")
+        if not norm_quote:
+            return 0, 0, 0, False
+        norm_bytes = bytearray()
+        line_map = []
+        orig_line = 1
+        pending = False
+        pending_line = 1
+        for b in blob:
+            if b in (0x20, 0x09, 0x0d, 0x0a):
+                if norm_bytes and not pending:
+                    pending = True
+                    pending_line = orig_line
+                if b == 0x0a:
+                    orig_line += 1
+            else:
+                if pending:
+                    norm_bytes.append(0x20)
+                    line_map.append(pending_line)
+                    pending = False
+                norm_bytes.append(b)
+                line_map.append(orig_line)
+        haystack = bytes(norm_bytes)
+        pos = 0
+        first_line = 0
+        occurrences = 0
+        req_matched = False
+        qlen = len(norm_quote)
+        while pos <= len(haystack) - qlen:
+            idx = haystack.find(norm_quote, pos)
+            if idx < 0:
+                break
+            occurrences += 1
+            start_line = line_map[idx]
+            end_line = line_map[idx + qlen - 1]
+            if first_line == 0:
+                first_line = start_line
+            if req_line > 0 and start_line <= req_line <= end_line:
+                req_matched = True
+            pos = idx + qlen
+        return first_line, occurrences, req_line, req_matched
+
+    quote = quote_str.encode("utf-8")
+    pos = 0
+    first_line = 0
+    occurrences = 0
+    req_matched = False
+    qlen = len(quote)
+    q_newlines = quote.count(b"\n")
+    while pos <= len(blob) - qlen:
+        idx = blob.find(quote, pos)
+        if idx < 0:
+            break
+        occurrences += 1
+        start_line = blob.count(b"\n", 0, idx) + 1
+        end_line = start_line + q_newlines
+        if first_line == 0:
+            first_line = start_line
+        if req_line > 0 and start_line <= req_line <= end_line:
+            req_matched = True
+        pos = idx + qlen
+    return first_line, occurrences, req_line, req_matched
+
+
+def phase_counts_valid(phase):
+    return (phase["passed"] + phase["failed"] + phase["timed_out"] == phase["total"]
+            and len(phase["exit_codes"]) == phase["total"])
+
+
+def effective_ids(phase, v2):
+    return phase["executed_test_ids"] if v2 else phase["test_ids"]
+
+
+def structured_ids_valid(phase, v2=False):
+    if phase["adapter"] not in STRUCTURED_ADAPTERS:
+        return True
+    ids = effective_ids(phase, v2)
+    if not (bool(ids) and all(stripped_quote_len(item) > 0 for item in ids)):
+        return False
+    if v2 and not phase["attempt_inventories_stable"]:
+        return False
+    return True
+
+
+def phase_supports(phase, expected, v2=False):
+    return (phase is not None and phase["outcome"] == expected and phase["consistent"]
+            and phase["total"] > 0 and not phase["timed_out"]
+            and phase_counts_valid(phase) and structured_ids_valid(phase, v2)
+            and (phase["passed"] > 0 and not phase["failed"] if expected == "PASS" else phase["failed"] > 0))
+
+
+def check_inventory_pair(phases, base_name, other_name, v2, errors):
+    base_p, other_p = phases[base_name], phases[other_name]
+    if base_p is None or other_p is None:
+        return
+    a1, a2 = base_p["adapter"], other_p["adapter"]
+    if a1 not in STRUCTURED_ADAPTERS and a2 not in STRUCTURED_ADAPTERS:
+        return
+    if a1 != a2:
+        errors.append(f"{other_name}: adapter mismatch with {base_name}")
+    elif Counter(effective_ids(base_p, v2)) != Counter(effective_ids(other_p, v2)):
+        errors.append(f"{other_name}: test inventory diverges from {base_name}")
+
+
+def check_v2_failed_ids(phase, name, errors):
+    if phase is None or phase["adapter"] not in STRUCTURED_ADAPTERS:
+        return
+    failed = phase["failed_test_ids"]
+    if not failed or not (set(failed) <= set(phase["executed_test_ids"])):
+        errors.append(f"{name}: ASSERT_FAIL requires non-empty failed_test_ids within executed_test_ids")
+
+
+def check_v2_attribution(receipt, head_p, base_p, derived, errors):
+    ev = receipt["attribution_evidence"]
+    head_out = head_p["outcome"] if head_p is not None else None
+    base_out = base_p["outcome"] if base_p is not None else None
+    attribution = receipt["attribution"]
+    if head_p is not None and Counter(ev["head_failed_test_ids"]) != Counter(head_p["failed_test_ids"]):
+        errors.append("attribution_evidence.head_failed_test_ids mismatch with candidate_on_head")
+    if base_p is not None and Counter(ev["base_failed_test_ids"]) != Counter(base_p["failed_test_ids"]):
+        errors.append("attribution_evidence.base_failed_test_ids mismatch with candidate_on_base")
+    if head_out != "ASSERT_FAIL" or base_out is None:
+        if base_out is None:
+            check(attribution in ("unknown", "not_applicable"), errors,
+                  "attribution mismatch: no candidate_on_base; expected unknown or not_applicable")
+        else:
+            check(attribution not in ("introduced_candidate", "preexisting_candidate"), errors,
+                  "attribution mismatch: no qualifying BASE/HEAD outcome pair")
+        return
+    if base_out not in ("PASS", "ASSERT_FAIL") or not phase_supports(base_p, base_out, True):
+        if attribution in ("introduced_candidate", "preexisting_candidate"):
+            errors.append("candidate_on_base: attribution requires a consistent PASS or ASSERT_FAIL observation")
+        return
+    both_struct = (head_p["adapter"] in STRUCTURED_ADAPTERS and base_p["adapter"] in STRUCTURED_ADAPTERS)
+    if both_struct and Counter(base_p["executed_test_ids"]) != Counter(head_p["executed_test_ids"]):
+        derived["attribution"] = "unknown"
+        compare_claim(receipt, "attribution", "unknown", errors)
+        return
+    if base_out == "PASS":
+        derived["attribution"] = "introduced_candidate"
+        compare_claim(receipt, "attribution", "introduced_candidate", errors)
+        return
+    ef = ev["expect_failure"] or ""
+    same_ids = not both_struct or Counter(base_p["failed_test_ids"]) == Counter(head_p["failed_test_ids"])
+    base_sig, head_sig = base_p["failure_signature"], head_p["failure_signature"]
+    same_prop = (ef in base_sig) if ef else (bool(base_sig) and base_sig == head_sig)
+    matched = same_ids and same_prop
+    if ev["base_matches_property"] is not matched:
+        errors.append("attribution_evidence.base_matches_property mismatch")
+    expected = "preexisting_candidate" if matched else "unknown"
+    derived["attribution"] = expected
+    compare_claim(receipt, "attribution", expected, errors)
 
 
 def verify_receipt(receipt, errors, record_bytes, blob, review):
+    v2 = receipt["schema"] == RECEIPT_V2
     oracle, phases, semantic = receipt["oracle"], receipt["phases"], receipt["semantic_status"]
     if record_bytes is not None:
         check(receipt["record_sha256"] == sha256(record_bytes).hexdigest(), errors, "record_sha256 mismatch")
@@ -403,7 +580,16 @@ def verify_receipt(receipt, errors, record_bytes, blob, review):
         return phase["outcome"] if phase is not None else None
 
     derived = {}
-    bad = [name for name in PHASES if outcome(name) in NON_ASSERTION.split()]
+    bad = []
+    for name in PHASES:
+        phase = phases[name]
+        if phase is None:
+            continue
+        check(phase_counts_valid(phase), errors, f"{name}: contradictory phase counts")
+        if phase["outcome"] in ("PASS", "ASSERT_FAIL"):
+            check(structured_ids_valid(phase, v2), errors, f"{name}: structured adapter requires non-empty test_ids")
+        if phase["outcome"] in NON_ASSERTION.split():
+            bad.append(name)
     if bad:
         derived["semantic_status"] = "inconclusive"
         check(semantic == "inconclusive", errors, f"{', '.join(bad)}: non-assertion outcome requires inconclusive")
@@ -412,16 +598,36 @@ def verify_receipt(receipt, errors, record_bytes, blob, review):
               "oracle.source_modified_by_head requires unresolved_policy, invalid_oracle or behavioral_divergence")
     if semantic in POSITIVES:
         def require_phase(name, expected):
-            phase = phases[name]
-            check(outcome(name) == expected and phase["consistent"] and phase["total"] > 0
-                  and not phase["timed_out"]
-                  and (phase["passed"] > 0 and not phase["failed"] if expected == "PASS" else phase["failed"] > 0),
+            check(phase_supports(phases[name], expected, v2),
                   errors, f"{name}: {semantic} requires a consistent {expected} observation")
 
+        def check_combined(name, expected):
+            combined = phases[name]
+            if combined is None:
+                return
+            require_phase(name, expected)
+            suite = phases["suite_on_head"]
+            if suite is not None:
+                check(set(effective_ids(suite, v2)) <= set(effective_ids(combined, v2)), errors,
+                      f"{name} test inventory is missing suite_on_head IDs")
+            cand = phases["candidate_on_head"]
+            if cand is not None and combined["adapter"] in STRUCTURED_ADAPTERS:
+                check(set(effective_ids(cand, v2)) <= set(effective_ids(combined, v2)), errors,
+                      f"{name} test inventory is missing candidate_on_head IDs")
+
+        check(receipt["completion_state"] == "completed", errors,
+              "positive witness requires completion_state completed")
+        check(receipt["replay_status"] == "candidate_assert_fails", errors,
+              "positive witness requires replay_status candidate_assert_fails")
         require_phase("suite_on_head", "PASS")
         if semantic == "defect_witness":
             require_phase("candidate_on_head", "ASSERT_FAIL")
             candidate = phases["candidate_on_head"]
+            if v2:
+                check_v2_failed_ids(candidate, "candidate_on_head", errors)
+                ef = receipt["attribution_evidence"]["expect_failure"] or ""
+                if ef and candidate is not None and ef not in candidate["failure_signature"]:
+                    errors.append("candidate_on_head: failure_signature does not match attribution_evidence.expect_failure")
             check(candidate is not None and candidate["adapter"] in STRUCTURED_ADAPTERS, errors,
                   "defect_witness_requires_structured_adapter")
             check(oracle["kind"] in INDEPENDENT_SOURCES, errors, "defect_witness requires an independent oracle.kind")
@@ -440,25 +646,37 @@ def verify_receipt(receipt, errors, record_bytes, blob, review):
             require_phase("suite_on_variant", "PASS")
             require_phase("candidate_on_head", "PASS")
             require_phase("candidate_on_variant", "ASSERT_FAIL")
+            if v2:
+                check_v2_failed_ids(phases["candidate_on_variant"], "candidate_on_variant", errors)
+            if oracle["quote"] is not None and oracle["quote_verified"] is False:
+                errors.append("gap_witness cannot have oracle.quote_verified false")
+            check_inventory_pair(phases, "suite_on_head", "suite_on_variant", v2, errors)
+            check_inventory_pair(phases, "candidate_on_head", "candidate_on_variant", v2, errors)
         for i, entry in enumerate(receipt["module_provenance"]):
             if phases[entry["phase"]] is not None:
                 check(entry["in_expected_tree"], errors, f"module_provenance[{i}].in_expected_tree must be true")
-        if phases["combined_on_head"] is not None:
-            require_phase("combined_on_head", "PASS")
-            suite = phases["suite_on_head"]
-            if suite is not None:
-                check(set(suite["test_ids"]) <= set(phases["combined_on_head"]["test_ids"]), errors,
-                      "combined_on_head test inventory is missing suite_on_head IDs")
-        if receipt["completion_state"] == "completed":
-            check(receipt["sandbox"]["cleanup_verified"], errors, "completed witness requires verified sandbox cleanup")
+        check_combined("combined_on_head", "PASS")
+        if semantic == "gap_witness":
+            check_combined("combined_on_variant", "ASSERT_FAIL")
+        check(receipt["sandbox"]["cleanup_verified"], errors, "completed witness requires verified sandbox cleanup")
         if not errors:
             derived["semantic_status"] = semantic
 
+    base_p, head_p = phases["candidate_on_base"], phases["candidate_on_head"]
+    if v2:
+        check_v2_attribution(receipt, head_p, base_p, derived, errors)
+        return derived
     base, head = outcome("candidate_on_base"), outcome("candidate_on_head")
     if head == "ASSERT_FAIL" and base in ("PASS", "ASSERT_FAIL"):
-        attribution = "introduced_candidate" if base == "PASS" else "preexisting_candidate"
-        derived["attribution"] = attribution
-        compare_claim(receipt, "attribution", attribution, errors)
+        if not phase_supports(base_p, base, False):
+            errors.append("candidate_on_base: attribution requires a consistent PASS or ASSERT_FAIL observation")
+        elif (head_p["adapter"] in STRUCTURED_ADAPTERS and base_p["adapter"] in STRUCTURED_ADAPTERS
+              and Counter(base_p["test_ids"]) != Counter(head_p["test_ids"])):
+            errors.append("candidate_on_base: test inventory diverges from candidate_on_head")
+        else:
+            attribution = "introduced_candidate" if base == "PASS" else "preexisting_candidate"
+            derived["attribution"] = attribution
+            compare_claim(receipt, "attribution", attribution, errors)
     elif base is None:
         check(receipt["attribution"] in ("unknown", "not_applicable"), errors,
               "attribution mismatch: no candidate_on_base; expected unknown or not_applicable")
@@ -466,6 +684,34 @@ def verify_receipt(receipt, errors, record_bytes, blob, review):
         check(receipt["attribution"] not in ("introduced_candidate", "preexisting_candidate"), errors,
               "attribution mismatch: no qualifying BASE/HEAD outcome pair")
     return derived
+
+
+def check_pair_coherence(record, receipt, errors):
+    if record["record_kind"] != "witness_replay":
+        errors.append("pair: linked record must have record_kind witness_replay")
+        return
+    source, claim = record["expected_source"], receipt["oracle"]
+    if (source["kind"] != claim["kind"] or source["ref"] != claim["ref"]
+            or source["quote"] != claim["quote"]):
+        errors.append("pair: oracle metadata mismatch between record and receipt")
+    runs, phases = record["runs"], receipt["phases"]
+    for name in PHASES[:4]:
+        r_run, p_obs = runs[name], phases[name]
+        if p_obs is not None:
+            if r_run is None or r_run["total"] != p_obs["total"]:
+                errors.append(f"pair: {name} run count mismatch between record and receipt")
+        elif r_run is not None and r_run["total"] != 0:
+            errors.append(f"pair: {name} run presence mismatch between record and receipt")
+    semantic = receipt["semantic_status"]
+    v2 = receipt["schema"] == RECEIPT_V2
+    quote = claim["quote"] or ""
+    legacy_multibyte_divergence = (
+        v2 and stripped_quote_len(quote) >= MIN_QUOTE_LEN and len(quote.strip()) < MIN_QUOTE_LEN
+        and record["witness_class"] == "invalid_oracle"
+    )
+    if semantic in POSITIVES and not legacy_multibyte_divergence and (
+            record["witness_class"] != semantic or record["completion_state"] != "completed"):
+        errors.append("pair: positive receipt contradicts linked record verdict")
 
 
 RECORD_KINDS = {
@@ -489,8 +735,9 @@ def verify(value, *, record_bytes=None, blob=None, review=None):
             shape, rules = RECORD_KINDS[kind]
             errors = shape_errors(value, shape)
             derived = rules(value, errors) if not errors else {}
-        elif schema == RECEIPT:
-            errors = shape_errors(value, RECEIPT_SHAPE)
+        elif schema in RECEIPT_SCHEMAS:
+            shape = RECEIPT_V2_SHAPE if schema == RECEIPT_V2 else RECEIPT_SHAPE
+            errors = shape_errors(value, shape)
             derived = verify_receipt(value, errors, record_bytes, blob, review) if not errors else {}
         else:
             return result(["$.schema: expected countergreen.record/1 or countergreen.receipt/1"])
@@ -514,14 +761,17 @@ def verify_files(primary, record_path, receipt_path, blob_path, *, review=None):
         data = read_bytes(path)
         value = decode(data)
         schema = value.get("schema") if type(value) is dict else None
-        if expected is not None and schema != expected:
-            return result([f"{path}: expected {expected}"])
-        if schema not in (RECORD, RECEIPT):
+        if expected == RECORD and schema != RECORD:
+            return result([f"{path}: expected {RECORD}"])
+        if expected == RECEIPT and schema not in RECEIPT_SCHEMAS:
+            return result([f"{path}: expected {RECEIPT}"])
+        if schema not in (RECORD, *RECEIPT_SCHEMAS):
             return verify(value)
-        if schema in documents:
+        slot = RECEIPT if schema in RECEIPT_SCHEMAS else RECORD
+        if slot in documents:
             return result([f"provide at most one {schema} document"])
-        documents[schema] = (value, data)
-        if review is not None and schema == RECEIPT:
+        documents[slot] = (value, data)
+        if review is not None and slot == RECEIPT:
             review["receipt"] = value
     if blob_path is not None and RECEIPT not in documents:
         return result(["--blob requires a receipt"])
@@ -534,8 +784,11 @@ def verify_files(primary, record_path, receipt_path, blob_path, *, review=None):
         checked["receipt"] = verify(documents[RECEIPT][0], record_bytes=record_bytes, blob=blob, review=review)
     if len(checked) == 1:
         return next(iter(checked.values()))
-    return result([f"{name}: {error}" for name, item in checked.items() for error in item["errors"]],
-                  {name: item["re_derived"] for name, item in checked.items()})
+    pair_errors = [f"{name}: {error}" for name, item in checked.items() for error in item["errors"]]
+    has_shape = lambda errs: any(e.startswith(("$.", "$:")) for e in errs)
+    if not has_shape(checked["record"]["errors"]) and not has_shape(checked["receipt"]["errors"]):
+        check_pair_coherence(record, documents[RECEIPT][0], pair_errors)
+    return result(pair_errors, {name: item["re_derived"] for name, item in checked.items()})
 
 
 def normalize(payload):
@@ -698,6 +951,31 @@ def self_test():
     expect("BASE attribution fraud", verify(receipt), "re-derived 'preexisting_candidate'")
     receipt["attribution"] = "preexisting_candidate"
     expect("BASE confirms preexistence", verify(receipt))
+    receipt_bad_base = _receipt()
+    receipt_bad_base["phases"]["candidate_on_base"] = _phase("ASSERT_FAIL", ids=("other_test",))
+    receipt_bad_base["attribution"] = "preexisting_candidate"
+    expect("BASE inventory mismatch", verify(receipt_bad_base), "test inventory diverges")
+    gap = _receipt()
+    gap["semantic_status"] = "gap_witness"
+    gap["phases"].update(suite_on_head=_phase(ids=("t1", "t2")), suite_on_variant=_phase(ids=("t1",)),
+                         candidate_on_head=_phase(ids=("c1",)), candidate_on_variant=_phase("ASSERT_FAIL", ids=("c1",)))
+    expect("gap missing suite ID", verify(gap), "suite_on_variant: test inventory diverges")
+    gap["phases"]["suite_on_variant"] = _phase(ids=("t1", "t3"))
+    expect("gap substituted suite ID", verify(gap), "suite_on_variant: test inventory diverges")
+    gap["phases"]["suite_on_variant"] = _phase(ids=("t2", "t1"))
+    expect("gap reordered suite IDs", verify(gap))
+    gap_empty = _receipt()
+    gap_empty["phases"]["suite_on_head"]["test_ids"] = []
+    expect("structured empty test_ids", verify(gap_empty), "requires non-empty test_ids")
+    bad_counts = _receipt()
+    bad_counts["phases"]["suite_on_head"]["total"] = 40
+    expect("contradictory phase counts", verify(bad_counts), "contradictory phase counts")
+    bad_state = _receipt()
+    bad_state["completion_state"] = "failed"
+    expect("positive non-completed", verify(bad_state), "completion_state completed")
+    bad_replay = _receipt()
+    bad_replay["replay_status"] = "baseline_stable"
+    expect("positive wrong replay_status", verify(bad_replay), "replay_status candidate_assert_fails")
     expect("record digest", verify(_receipt(), record_bytes=b"record"), "record_sha256 mismatch")
     expect("blob matches", verify(_receipt(), blob=b"The quote."))
     expect("blob tampered", verify(_receipt(), blob=b"The wrong quote."), "blob_sha256 mismatch")
@@ -747,25 +1025,39 @@ def review_markdown(checked, code, receipt=None, match=None):
     def obj(value):
         return value if type(value) is dict else {}
 
+    def ascii_alnum(ch):
+        return ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ("0" <= ch <= "9")
+
     def text(value, limit=96):
         if value is None:
             return "—"
-        if type(value) not in (str, bool, int, Decimal):
+        if type(value) is bool:
+            return "true" if value else "false"
+        if type(value) not in (str, int, Decimal):
             return "—"
-        plain = " ".join(str(value).split())
-        if len(plain) > limit:
-            plain = plain[:limit - 1] + "…"
+        plain = re.sub(r"[ \t\r\n\v\f]+", " ", str(value).strip(" \t\r\n\v\f"))
+        if not plain:
+            return "—"
+        truncated = len(plain) > limit
+        if truncated:
+            plain = plain[:limit - 1]
+        total_len = len(plain) + int(truncated)
 
         # Treat receipt contents as text, not Markdown, HTML, or PR mentions.
         def escape(index, ch):
-            if not ch.isprintable():
-                return "�"
-            if (ch == "_" and 0 < index < len(plain) - 1
-                    and plain[index - 1].isalnum() and plain[index + 1].isalnum()):
+            codepoint = ord(ch)
+            if codepoint < 0x20 or codepoint == 0x7f:
+                return ""
+            if (ch == "_" and 0 < index < total_len - 1
+                    and ascii_alnum(plain[index - 1])
+                    and (index + 1 < len(plain) and ascii_alnum(plain[index + 1]))):
                 return ch
-            return f"&#{ord(ch)};" if ch in "\\`*_{}[]<>()#+!|&@~" else ch
+            return f"&#{codepoint};" if ch in "\\`*_{}[]<>()#+!|&@~" else ch
 
-        return "".join(escape(index, ch) for index, ch in enumerate(plain)) or "—"
+        rendered = "".join(escape(index, ch) for index, ch in enumerate(plain))
+        if truncated:
+            rendered += "…"
+        return rendered or "—"
 
     receipt = obj(receipt)
     verdict = {0: "verified", 1: "invalid", 2: "error"}[code]
@@ -792,15 +1084,49 @@ def review_markdown(checked, code, receipt=None, match=None):
                             f"{text(phase.get('adapter'))} | {text(phase.get('total'))} | "
                             f"{text(phase.get('failure_signature'), 72)} |")
         lines += rows or ["| — | — | — | — | — |"]
+        head_p = obj(phases.get("candidate_on_head"))
+        base_p = obj(phases.get("candidate_on_base"))
+        attr_ev = obj(receipt.get("attribution_evidence"))
+        if attr_ev:
+            ef = attr_ev.get("expect_failure")
+            if isinstance(ef, str) and ef:
+                lines += ["", f"**Property filter:** {text(ef, 96)}"]
+        if head_p.get("outcome") == "ASSERT_FAIL" and base_p.get("outcome") == "ASSERT_FAIL":
+            if attr_ev and attr_ev.get("base_matches_property") is False:
+                lines += [
+                    "",
+                    "**Attribution note:** BASE failed on a different check or property "
+                    "(base_matches_property=false); HEAD defect preserved with attribution=unknown.",
+                ]
+            else:
+                h_sig = head_p.get("failure_signature") if isinstance(head_p.get("failure_signature"), str) else ""
+                b_sig = base_p.get("failure_signature") if isinstance(base_p.get("failure_signature"), str) else ""
+                if h_sig and b_sig:
+                    lines.append("")
+                    if h_sig != b_sig:
+                        lines.append(
+                            "**Attribution note:** BASE and HEAD failure signatures differ; "
+                            "verify whether both fail on the same property before treating as preexisting."
+                        )
+                    else:
+                        lines.append(
+                            "**Attribution note:** BASE and HEAD share the same failure signature; "
+                            "signature coincidence does not by itself prove identical root cause."
+                        )
         lines += [
             "",
             f"**Oracle provenance:** {text(oracle.get('kind'))} · {text(oracle.get('ref'))} · "
             f"{text(oracle.get('blob_path'))} @ {text(oracle.get('blob_rev'), 16)} · "
-            f"SHA-256 {text(oracle.get('blob_sha256'), 16)} · quote verified: {text(oracle.get('quote_verified'))}",
+            f"SHA-256 {text(oracle.get('blob_sha256'), 16)} · quote verified: {text(oracle.get('quote_verified'))} · "
+            f"modified by HEAD: {text(oracle.get('source_modified_by_head'))}",
+            f"**Oracle quote:** {text(oracle.get('quote'), 140)}",
         ]
-        if match is not None:
-            line, occurrences = match
-            lines.append(f"**Oracle match:** line={line}; occurrences={occurrences}")
+        if match is not None and match[1] > 0:
+            line, occurrences, req_line, req_matched = match
+            line_label = str(line) if line > 0 else "normalized"
+            tail = (f"; requested_line={req_line}; requested_line_matched={'true' if req_matched else 'false'}"
+                    if req_line > 0 else "")
+            lines.append(f"**Oracle match:** line={line_label}; occurrences={occurrences}{tail}")
         warnings = list(oracle_warnings(oracle))
         if warnings:
             lines += ["", "**Oracle warnings:**", *warnings, ""]

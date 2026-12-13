@@ -1,0 +1,29 @@
+{
+  "active_profiles": [
+    "countergreen.replay@1",
+    "drift.challenge@1",
+    "drift.conservation@1",
+    "drift.effect@1",
+    "drift.gate@1",
+    "drift.recovery@1",
+    "drift.tombstone@1"
+  ],
+  "envelope_schema": "evidence/1",
+  "files": {
+    "countergreen.replay@1.schema.json": "f232478ee36e0b4d7db01e5e781fac5afc34d901e8cb1e8cd74fbdd64c98a45a",
+    "drift.challenge@1.schema.json": "8b35c8860635bfaa371cab980312a3176e130c7c7db38a37bca10fe44e12a0f1",
+    "drift.conservation@1.schema.json": "66931b7f495be639bf6e0c7a09dc3a64c3d86f0335af0ec6f80d833f0d234cd6",
+    "drift.effect@1.schema.json": "6f39979c7a6bbd413266f71223550911daa824e52e28c6b5835e16461eddeb47",
+    "drift.gate@1.schema.json": "b3bba1f638d04d761beaa1c1bf8c9d92b663c04db4ddbcbe6f112ee9074570ec",
+    "drift.recovery@1.schema.json": "bbdc83c38c7afa64377846d319eef136398a58de66fd9a542838fd9d021fa288",
+    "drift.tombstone@1.schema.json": "6c60c4c715c0d065cb2a1eecb3ec3d329c03dedcbaf400a97e119c7ba0a45ec5",
+    "envelope.schema.json": "cac6c97fcb2129542e375431cea4b2765c0aa57f8524b5be29be7ca9da614a08"
+  },
+  "id_domain": "evidence/1\u0000",
+  "reserved_profiles": [
+    "claim.verdict@1",
+    "evidence.change@1"
+  ],
+  "schema": "evidence.registry/1",
+  "sshsig_namespace": "evidence/1"
+}

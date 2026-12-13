@@ -1,0 +1,135 @@
+{
+  "$defs": {
+    "gitSnapshot": {
+      "pattern": "^git:(sha1:[0-9a-f]{40}|sha256:[0-9a-f]{64})(?![\\s\\S])",
+      "type": "string"
+    },
+    "nonEmpty": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "sha256": {
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string"
+    },
+    "strings": {
+      "items": { "$ref": "#/$defs/nonEmpty" },
+      "type": "array"
+    },
+    "utc": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z(?![\\s\\S])",
+      "type": "string"
+    }
+  },
+  "$id": "https://github.com/rad-ox/drift/schemas/evidence/1/envelope.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "MIT-licensed structural envelope. Validate active receipts against their profile schema as well. Ordering, keyed uniqueness and timestamp semantics require additional checks.",
+  "properties": {
+    "assumptions": { "$ref": "#/$defs/strings" },
+    "context": {
+      "additionalProperties": false,
+      "properties": {
+        "execution": {
+          "pattern": "^(dr2x:)?sha256:[0-9a-f]{64}(?![\\s\\S])",
+          "type": ["null", "string"]
+        },
+        "policy": { "$ref": "#/$defs/sha256" }
+      },
+      "required": ["policy", "execution"],
+      "type": "object"
+    },
+    "deps": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "ref": { "$ref": "#/$defs/sha256" },
+          "rel": {
+            "enum": ["derived_from", "supports", "qualifies", "contradicts", "revokes", "supersedes"]
+          }
+        },
+        "required": ["rel", "ref"],
+        "type": "object"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "issuer": { "$ref": "#/$defs/nonEmpty" },
+    "limitations": { "$ref": "#/$defs/strings" },
+    "native": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": { "$ref": "#/$defs/sha256" },
+          "media_type": { "$ref": "#/$defs/nonEmpty" },
+          "role": { "$ref": "#/$defs/nonEmpty" }
+        },
+        "required": ["role", "media_type", "digest"],
+        "type": "object"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "observed_at": { "$ref": "#/$defs/utc" },
+    "origins": {
+      "$ref": "#/$defs/strings",
+      "uniqueItems": true
+    },
+    "profile": {
+      "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*@[1-9][0-9]*(?![\\s\\S])",
+      "type": "string"
+    },
+    "result": { "type": "object" },
+    "schema": { "const": "evidence/1" },
+    "subject": {
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmpty" },
+        "scope": {
+          "additionalProperties": false,
+          "properties": {
+            "domain": { "$ref": "#/$defs/nonEmpty" },
+            "environment": { "$ref": "#/$defs/nonEmpty" },
+            "quantifier": {
+              "enum": ["single", "tested_cases", "bounded", "statistical", "universal"]
+            }
+          },
+          "required": ["domain", "environment", "quantifier"],
+          "type": "object"
+        },
+        "snapshot": {
+          "anyOf": [
+            { "$ref": "#/$defs/gitSnapshot" },
+            { "$ref": "#/$defs/sha256" }
+          ]
+        }
+      },
+      "required": ["id", "snapshot", "scope"],
+      "type": "object"
+    },
+    "valid_until": {
+      "anyOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/utc" }
+      ]
+    }
+  },
+  "required": [
+    "schema",
+    "profile",
+    "issuer",
+    "subject",
+    "context",
+    "observed_at",
+    "valid_until",
+    "origins",
+    "deps",
+    "native",
+    "result",
+    "assumptions",
+    "limitations"
+  ],
+  "title": "Open evidence receipt",
+  "type": "object"
+}

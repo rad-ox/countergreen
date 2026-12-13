@@ -111,9 +111,9 @@ python3 -B scripts/review_replay.py --cg-bin cg \
 
 ### Helper Scripts &amp; Starter Profiles
 
-- **Drivers:** [`cg_demo.py`](scripts/cg_demo.py) · [`review_replay.py`](scripts/review_replay.py) · [`worktree_snapshot.py`](scripts/worktree_snapshot.py) · [`replay_witness.py`](scripts/replay_witness.py) · [`stryker_triage.py`](scripts/stryker_triage.py) · [`budget_select.py`](scripts/budget_select.py)
+- **Drivers:** [`cg_demo.py`](scripts/cg_demo.py) · [`review_replay.py`](scripts/review_replay.py) · [`worktree_snapshot.py`](scripts/worktree_snapshot.py) · [`cg_rust_scope.py`](scripts/cg_rust_scope.py) · [`export_evidence.py`](scripts/export_evidence.py) · [`replay_witness.py`](scripts/replay_witness.py) · [`stryker_triage.py`](scripts/stryker_triage.py) · [`budget_select.py`](scripts/budget_select.py)
 - **Hermetic profiles:** [`pytest`](examples/runners/pytest-hermetic.toml) · [`vitest`](examples/runners/vitest-hermetic.toml) · [`go`](examples/runners/go-hermetic.toml) · [`cargo`](examples/runners/cargo-hermetic.toml) · [`node-test`](examples/runners/node-test-hermetic.toml) · [`v`](examples/runners/v-hermetic.toml) · TAP bridges ([Cargo](scripts/reporters/cargo_tap.py), [Node](scripts/reporters/node_test_tap.py), [V](scripts/reporters/v_test_tap.py))
-- **CI &amp; reference:** [Shadow CI Template](templates/workflows/countergreen-shadow.yml) · [Pilot Protocol](docs/pilot/S4-PILOT-PROTOCOL.md) · [Methods &amp; Epistemics](references/methods-and-epistemics.md) · [Record Schema](schemas/countergreen-record.schema.json) · Examples ([gap](examples/gap-witness.example.json), [policy](examples/open-policy-question.example.json)) · Optional [DRIFT handoff](references/drift-handoff.md) ([example](examples/drift-candidate-handoff.example.md))
+- **CI &amp; reference:** [Composite Action](action.yml) · [GitHub Actions Guide](docs/workflows/github-actions.md) · [Shadow CI Template](templates/workflows/countergreen-shadow.yml) · [Pilot Protocol](docs/pilot/S4-PILOT-PROTOCOL.md) · [Methods &amp; Epistemics](references/methods-and-epistemics.md) · [Record Schema](schemas/countergreen-record.schema.json) · Examples ([gap](examples/gap-witness.example.json), [policy](examples/open-policy-question.example.json)) · Optional [DRIFT handoff](references/drift-handoff.md) ([example](examples/drift-candidate-handoff.example.md))
 
 </details>
 
@@ -152,4 +152,4 @@ Each tool works standalone with zero cross-dependencies:
   </tr>
 </table>
 
-[MIT License](LICENSE) · [Editions](EDITIONS.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[MIT License](LICENSE) · [Editions](EDITIONS.md) · [Contributing](.github/CONTRIBUTING.md) · [Security](.github/SECURITY.md)

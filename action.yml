@@ -1,0 +1,308 @@
+name: Countergreen Free advisory
+description: Read a checked-out Git diff and optionally triage a supplied mutation report.
+inputs:
+  version:
+    description: Countergreen Free release version without the v prefix.
+    required: true
+  repository:
+    description: Public GitHub release repository in owner/name form.
+    default: 'rad-ox/countergreen'
+  sha256:
+    description: Independently pinned SHA-256 of the Linux x86_64 release tarball, required even in offline mode.
+    required: true
+  base-ref:
+    description: Base commit ref; defaults to the pull request base SHA or HEAD~1.
+    default: ''
+  head-ref:
+    description: Head commit ref.
+    default: 'HEAD'
+  scope:
+    description: Optional repository-relative intake path prefix.
+    default: ''
+  max-spans:
+    description: Intake span limit, from 1 to 200.
+    default: '6'
+  triage-report:
+    description: Optional workspace-relative path to an existing mutation report.
+    default: ''
+  triage-format:
+    description: One of stryker, pit, mutmut, or cargo-mutants.
+    default: ''
+  sandbox-profile:
+    description: Leave empty; this action does not perform sandboxed replay.
+    default: ''
+  byo-cg-path:
+    description: Optional absolute, non-symlink path to a trusted preinstalled Free binary.
+    default: ''
+  byo-cg-sha256:
+    description: Expected SHA-256 of the preinstalled binary, required with byo-cg-path.
+    default: ''
+  write-summary:
+    description: Whether to append an advisory GitHub job summary.
+    default: 'true'
+outputs:
+  doctor-json:
+    description: JSON with the Free edition and runtime.hermetic_qualified status.
+    value: ${{ steps.advisory.outputs.doctor-json }}
+  intake-ok:
+    description: True when intake completed; temporary files are not retained.
+    value: ${{ steps.advisory.outputs.intake-ok }}
+  advisory-only:
+    description: Always true on success; no owner decision is made.
+    value: ${{ steps.advisory.outputs.advisory-only }}
+runs:
+  using: composite
+  steps:
+    - id: advisory
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        CG_VERSION: ${{ inputs.version }}
+        CG_REPOSITORY: ${{ inputs.repository }}
+        CG_SHA256: ${{ inputs.sha256 }}
+        CG_BASE: ${{ inputs.base-ref }}
+        CG_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        CG_HEAD: ${{ inputs.head-ref }}
+        CG_SCOPE: ${{ inputs.scope }}
+        CG_MAX_SPANS: ${{ inputs.max-spans }}
+        CG_REPORT: ${{ inputs.triage-report }}
+        CG_FORMAT: ${{ inputs.triage-format }}
+        CG_PROFILE: ${{ inputs.sandbox-profile }}
+        CG_BYO_PATH: ${{ inputs.byo-cg-path }}
+        CG_BYO_SHA256: ${{ inputs.byo-cg-sha256 }}
+        CG_WRITE_SUMMARY: ${{ inputs.write-summary }}
+      run: |
+        set -euo pipefail
+        die() { printf 'Countergreen advisory: %s\n' "$1" >&2; exit 2; }
+
+        [[ ${GITHUB_EVENT_NAME:-} != pull_request_target ]] ||
+          die 'pull_request_target is refused; use pull_request with read-only permissions.'
+        [[ $CG_PROFILE != untrusted_pr ]] ||
+          die 'untrusted_pr requires Enterprise OCI on a qualified runner and is never run in the Free Action.'
+        [[ -z $CG_PROFILE ]] || die 'Leave sandbox-profile empty; the Free Action does not run replay.'
+        unset GITHUB_TOKEN GH_TOKEN INPUT_GITHUB_TOKEN
+        export LC_ALL=C
+        umask 077
+
+        number='(0|[1-9][0-9]*)'
+        pre='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][A-Za-z0-9-]*)'
+        build='[A-Za-z0-9-]+'
+        semver="^${number}\.${number}\.${number}(-${pre}(\.${pre})*)?(\+${build}(\.${build})*)?$"
+        [[ $CG_VERSION =~ $semver ]] || die 'version must be a pinned semantic version such as 0.2.3.'
+        [[ $CG_REPOSITORY =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ &&
+           ! $CG_REPOSITORY =~ (^|/)\.\.?(/|$) ]] || die 'repository must be a valid owner/name.'
+        [[ $CG_SHA256 =~ ^[0-9A-Fa-f]{64}$ ]] || die 'sha256 must be the pinned 64-hex tarball SHA-256.'
+        if [[ -n $CG_BYO_PATH ]]; then
+          [[ $CG_BYO_PATH == /* && $CG_BYO_SHA256 =~ ^[0-9A-Fa-f]{64}$ ]] ||
+            die 'BYO requires an absolute byo-cg-path and a 64-hex byo-cg-sha256.'
+        else
+          [[ -z $CG_BYO_SHA256 ]] || die 'byo-cg-sha256 requires byo-cg-path.'
+          [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] ||
+            die 'Downloads require Linux x86_64; use a compatible runner or a trusted, SHA-256-pinned BYO binary.'
+        fi
+
+        safe_ref() { [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_./~^-]*$ && $1 != *..* ]]; }
+        clean_relative() {
+          [[ -n $1 && $1 != /* && $1 != -* && $1 != *\\* &&
+             ! $1 =~ [[:cntrl:]] && ! /$1/ =~ (//|/\.\.?/) ]]
+        }
+        base_ref=${CG_BASE:-${CG_PR_BASE:-HEAD~1}}
+        safe_ref "$base_ref" && safe_ref "$CG_HEAD" || die 'base-ref and head-ref must be safe Git refs.'
+        [[ -z $CG_SCOPE ]] || clean_relative "$CG_SCOPE" || die 'scope must be a clean relative path.'
+        [[ $CG_MAX_SPANS =~ ^[1-9][0-9]{0,2}$ ]] && ((CG_MAX_SPANS <= 200)) ||
+          die 'max-spans must be an integer from 1 to 200.'
+        [[ $CG_WRITE_SUMMARY == true || $CG_WRITE_SUMMARY == false ]] ||
+          die 'write-summary must be true or false.'
+        if [[ -n $CG_REPORT ]]; then
+          clean_relative "$CG_REPORT" || die 'triage-report must be a clean workspace-relative path.'
+          case "$CG_FORMAT" in
+            stryker|pit|mutmut|cargo-mutants) ;;
+            *) die 'triage-report requires triage-format: stryker, pit, mutmut, or cargo-mutants.' ;;
+          esac
+        else
+          [[ -z $CG_FORMAT ]] || die 'triage-format requires triage-report.'
+        fi
+
+        cd -P -- "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE must be set}"
+        git_ro() {
+          env -i "PATH=$PATH" LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+            GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 \
+            git --no-replace-objects "$@" 2>/dev/null
+        }
+        [[ $(git_ro rev-parse --show-toplevel) == "$PWD" ]] ||
+          die 'Check out the repository at the workspace root before running this action.'
+        base_sha=$(git_ro rev-parse --verify --end-of-options "${base_ref}^{commit}") ||
+          die 'Cannot resolve base-ref locally; check the ref and checkout fetch-depth.'
+        head_sha=$(git_ro rev-parse --verify --end-of-options "${CG_HEAD}^{commit}") ||
+          die 'Cannot resolve head-ref locally; check the ref and checkout fetch-depth.'
+
+        summary=
+        [[ $CG_WRITE_SUMMARY != true ]] || summary=${GITHUB_STEP_SUMMARY:-}
+        output=${GITHUB_OUTPUT:-}
+        scratch=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
+        scratch=$(cd -P -- "$scratch" && pwd -P) || die 'Runner temp directory is unavailable.'
+        [[ $scratch != "$PWD" && $scratch != "$PWD/"* ]] ||
+          die 'Runner temp directory must be outside the checkout.'
+
+        report=$(python3 -I -S -B - "$PWD" "$CG_REPORT" "$output" "$summary" <<'PY'
+        from pathlib import Path
+        import sys
+
+        root, report, *channels = sys.argv[1:]
+        root = Path(root)
+        try:
+            for name in filter(None, channels):
+                path = Path(name)
+                resolved = path.resolve(strict=True)
+                if (path != resolved or root in resolved.parents or not path.is_file()
+                        or path.stat().st_nlink != 1):
+                    raise ValueError
+            if report:
+                path = (root / report).resolve(strict=True)
+                if root not in path.parents or not path.is_file() or any(
+                    ord(c) < 32 or ord(c) == 127 for c in str(path)
+                ):
+                    raise ValueError
+                print(path)
+        except (OSError, RuntimeError, ValueError):
+            sys.exit(2)
+        PY
+        ) || die 'Unsafe runner command file or triage-report is not a regular file inside the workspace.'
+
+        tmp=$(mktemp -d "$scratch/countergreen.XXXXXXXX") || die 'Cannot create private runner temp directory.'
+        cleanup() { rm -rf -- "$tmp"; }
+        trap cleanup EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        cg_bin="$tmp/cg"
+        if [[ -z $CG_BYO_PATH ]]; then
+          archive="cg-free-v${CG_VERSION}-linux-x86_64.tar.gz"
+          url="https://github.com/${CG_REPOSITORY}/releases/download/v${CG_VERSION}"
+          download() {
+            curl -q --fail --silent --show-error --location --max-redirs 5 \
+              --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 \
+              --max-filesize "$3" --output "$1" "$2"
+          }
+          download "$tmp/SHA256SUMS" "$url/SHA256SUMS" 1048576 ||
+            die 'Could not download release SHA256SUMS.'
+          download "$tmp/$archive" "$url/$archive" 268435456 ||
+            die 'Could not download the pinned release tarball.'
+        fi
+
+        # Stage a private copy and never extract archive-controlled filesystem paths.
+        python3 -I -S -B - "$tmp" "${archive:-}" "$CG_SHA256" "$CG_BYO_PATH" "$CG_BYO_SHA256" <<'PY'
+        import hashlib
+        from pathlib import Path
+        import re
+        import shutil
+        import sys
+        import tarfile
+
+        scratch, archive, pin, byo, byo_pin = sys.argv[1:]
+        scratch = Path(scratch)
+        binary = scratch / "cg"
+
+        def digest(path):
+            sha = hashlib.sha256()
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    sha.update(block)
+            return sha.hexdigest()
+
+        try:
+            if byo:
+                source = Path(byo)
+                if source != source.resolve(strict=True) or not source.is_file():
+                    raise ValueError("BYO binary must be a regular file without symlinks.")
+                shutil.copyfile(source, binary)
+                if digest(binary) != byo_pin.lower():
+                    raise ValueError("BYO binary SHA-256 mismatch.")
+            else:
+                pin = pin.lower()
+                path = scratch / archive
+                if digest(path) != pin:
+                    raise ValueError("Release tarball SHA-256 does not match sha256.")
+                pattern = re.compile(rb"([0-9a-fA-F]{64}) [ *]" + re.escape(archive.encode()))
+                hashes = [match[1].decode().lower()
+                          for line in (scratch / "SHA256SUMS").read_bytes().splitlines()
+                          if (match := pattern.fullmatch(line))]
+                if hashes != [pin]:
+                    raise ValueError("SHA256SUMS must list the pinned tarball digest exactly once.")
+                with tarfile.open(path, "r|gz") as release:
+                    found = False
+                    for member in release:
+                        if member.name not in ("bin/cg", "./bin/cg"):
+                            continue
+                        if found or not member.isfile() or not 0 < member.size <= 268435456:
+                            raise ValueError("Expected one regular bin/cg in the release tarball.")
+                        with release.extractfile(member) as stream, binary.open("xb") as target:
+                            shutil.copyfileobj(stream, target)
+                        found = True
+                    if not found:
+                        raise ValueError("Release tarball is missing bin/cg.")
+            binary.chmod(0o700)
+        except ValueError as error:
+            print(f"Countergreen advisory: {error}", file=sys.stderr)
+            sys.exit(2)
+        except (OSError, RuntimeError, tarfile.TarError):
+            sys.exit("Countergreen advisory: could not stage the verified binary.")
+        PY
+
+        mkdir -- "$tmp/home" "$tmp/runtime"
+        run_cg() {
+          env -i "PATH=$PATH" LC_ALL=C "HOME=$tmp/home" "TMPDIR=$tmp" \
+            "XDG_RUNTIME_DIR=$tmp/runtime" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+            GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 \
+            GIT_NO_REPLACE_OBJECTS=1 "$cg_bin" "$@" 2>"$tmp/cg.stderr"
+        }
+        run_cg doctor --json >"$tmp/doctor.json" || die 'cg doctor --json failed.'
+        doctor_json=$(python3 -I -S -B - "$tmp/doctor.json" <<'PY'
+        import json
+        import sys
+
+        try:
+            with open(sys.argv[1], encoding="utf-8") as stream:
+                doctor = json.load(stream)
+            qualified = doctor["runtime"]["hermetic_qualified"]
+            if doctor["edition"] != "Free" or type(qualified) is not bool:
+                raise ValueError
+            print(json.dumps({"edition": "Free", "runtime": {"hermetic_qualified": qualified}},
+                             separators=(",", ":")))
+        except (OSError, KeyError, TypeError, ValueError):
+            sys.exit(2)
+        PY
+        ) || die 'Doctor did not return valid Free edition and hermetic qualification status.'
+        intake=(intake --repo-root "$PWD" --base-ref "$base_sha" --head-ref "$head_sha"
+                --max-spans "$CG_MAX_SPANS" --as md)
+        [[ -z $CG_SCOPE ]] || intake+=(--scope "$CG_SCOPE")
+        run_cg "${intake[@]}" >"$tmp/intake.md" || die 'cg intake failed.'
+        if [[ -n $report ]]; then
+          run_cg triage --format "$CG_FORMAT" --report "$report" --repo-root "$PWD" \
+            --out "$tmp/triage.json" >"$tmp/triage.stdout" || die 'cg triage failed; check the report and format.'
+        fi
+
+        if [[ -n $summary ]]; then
+          python3 -I -S -B - "$summary" "$tmp/intake.md" "$doctor_json" "$report" <<'PY'
+        import sys
+
+        summary, intake, doctor, report = sys.argv[1:]
+        with open(intake, "rb") as stream:
+            brief = stream.read(65537)
+        with open(summary, "a", encoding="utf-8") as stream:
+            stream.write("## Countergreen Free — Advisory Only · owner_decision: null\n\n")
+            stream.write(f"Doctor: `{doctor}`. Qualification is informational; no replay was run.\n\n")
+            if report:
+                stream.write("Supplied mutation report triaged (advisory only).\n\n")
+            stream.write("Intake brief (plain text):\n\n")
+            for line in brief[:65536].decode("utf-8", errors="replace").splitlines():
+                # Indent every line so repository text cannot become Markdown or HTML.
+                stream.write("    " + "".join(c if c.isprintable() else " " for c in line) + "\n")
+            if len(brief) > 65536:
+                stream.write("    [Intake brief truncated]\n")
+            stream.write("\nFor manual `workflow_dispatch` trusted replay, see "
+                         "`templates/workflows/countergreen-shadow.yml`.\n")
+        PY
+        fi
+        if [[ -n $output ]]; then
+          printf 'doctor-json=%s\nintake-ok=true\nadvisory-only=true\n' "$doctor_json" >>"$output"
+        fi
