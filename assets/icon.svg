@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="icon-title icon-desc">
+  <title id="icon-title">Countergreen — Simplified Icon</title>
+  <desc id="icon-desc">A counterfactual prism splits an incoming emerald CI ray into a coral witness ray.</desc>
+  <defs>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="52%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#FB7185"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#14181C" stroke="url(#rim)" stroke-width="2.5"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9 32H21" stroke="#34D399" stroke-width="4.2"/>
+    <path d="M43 26L55 21" stroke="#34D399" stroke-width="2.8" stroke-dasharray="3.5 3.5" opacity=".7"/>
+    <path d="M43 37L55 43" stroke="#FB7185" stroke-width="4.2"/>
+    <polygon points="20,16 46,32 20,48" fill="#102926" stroke="#58DCC3" stroke-width="3.6"/>
+  </g>
+  <circle cx="30" cy="32" r="4.5" fill="#FB7185">
+    <animate attributeName="r" values="4;5.2;4" dur="3s" repeatCount="indefinite"/>
+  </circle>
+</svg>
