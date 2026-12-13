@@ -76,7 +76,10 @@ jobs:
           python-version: "3.14"
 
       - name: Validate skill package, schemas, links & stdlib discipline
-        run: python3 -B scripts/validate_skill.py --json
+        run: |
+          skill_dir="."
+          [ -f skills/countergreen/SKILL.md ] && skill_dir="skills/countergreen"
+          python3 -B scripts/validate_skill.py --skill-dir "$skill_dir" --json
 
       - name: Validate Observatory SVG assets
         run: |

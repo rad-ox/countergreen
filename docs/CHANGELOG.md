@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.0 (2026-12-13)
+
+- **Unified `countergreen.witness/2` & `countergreen.replay@2` milestone:**
+  Ships the full v2 architecture (`S1–S5-compat` + `U1–U3`): read-only CoW
+  target isolation, unified `countergreen.witness/2` contract, total V↔MIT
+  derivation, `cg init` / `cg card`, L0/L1/L2 Review Card presenter, isolated
+  `skills/countergreen/` bundle for `skills.sh`, and zero-binary MIT
+  `mode: verifier` in `action.yml`.
+
 ## v0.2.4 (2026-12-13)
 
 - **100% read-only target & independent CoW attempts (S1):** Replaced

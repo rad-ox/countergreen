@@ -11,7 +11,7 @@ version=
 if [ -f "$here/VERSION" ]; then
 	version=$(tr -d ' \t\r\n' < "$here/VERSION")
 fi
-version=${COUNTERGREEN_VERSION:-${version:-0.2.4}}
+version=${COUNTERGREEN_VERSION:-${version:-0.3.0}}
 
 prefix=$HOME/.local
 skills_dir=$HOME/.copilot/skills
