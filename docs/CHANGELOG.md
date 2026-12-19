@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.0 (2026-12-19)
+
+- **Native Rust (`cargo`, `cargo-nextest`) and V (`v_test`) adapters & Free ergonomics:** Added `cargo`, `cargo-nextest`, and `v_test` (auto-injecting `-nocolor -stats` + `VJOBS=1` with worktree-independent `<rel_path>::<fn>` IDs) native adapters, bounded 1-minimal `cg shrink` (with LSan-clean JSON encoding under `-gc none`), Free `cg handoff --owner-accepted` (DRIFT `0.3` draft + stub outside `.drift/`), and Vitest `disabled` status support.
+- **Sibling-triage workflow, benchmark & hygiene:** Added bounded post-intake `references/sibling-triage.md`, V sibling-caller intake tests, P1-05 equal-budget blind review benchmark harness, zero `vlint` warnings (`mem-double-map-perf` cleanup), black-box CLI rule, and tightened `SKILL.md` readability and frontmatter budget.
+
 ## v0.3.0 (2026-12-13)
 
 - **Unified `countergreen.witness/2` & `countergreen.replay@2` milestone:**

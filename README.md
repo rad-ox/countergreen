@@ -103,12 +103,14 @@ python3 -B scripts/review_replay.py --cg-bin cg \
 | Edition | Command | Purpose |
 |---|---|---|
 | Free | `cg intake` | Deterministic pre-hypothesis brief (`--as md` or `--as json`) with unchanged BASE quotes. |
-| Free | `cg replay` | Isolated replay (`pytest_junit`, `vitest_json`, `go_json`, `tap`) emitting `record/1` + `receipt/2`. |
-| Free | `cg verify` | Offline verification (`--json` or Markdown review card) and signed policy verification. |
+| Free | `cg replay` | Isolated replay (`pytest_junit`, `vitest_json`, `go_json`, `tap`, `cargo`, `cargo-nextest`) emitting `countergreen.witness/2` + `--dir` bundle. |
+| Free | `cg shrink` | Deterministic 1-witness shrinking (`<= 32` attempts) with an explicit 1-minimal domain certificate or `budget_exhausted` (never claims a global minimum). |
+| Free | `cg handoff` | Transform an owner-accepted verified witness (`--owner-accepted`) into an unapproved DRIFT `0.3` draft `.toml`, language-matched test stub, and `countergreen.handoff/1` manifest outside `.drift/`. |
+| Free | `cg verify` | Offline verification (`--json` or 3-line Markdown review card), `countergreen.shrink/1` certificates, `countergreen.handoff/1` manifests, and signed policy verification. |
 | Free | `cg triage` | Provenance-checked mutation report triage (`stryker`, `pit`, `mutmut`, `cargo-mutants`). |
 | Free | `cg budget` | Additions-only test selection under a budget (never recommends deleting tests). |
 | Free | `cg doctor` | Inspect edition, `bwrap` isolation, and policy provenance. |
-| Pro | `cg-pro batch / minimize / blind` | Parallel witness batches, minimization, and dual-compartment blind BASE review. |
+| Pro | `cg-pro batch / minimize / blind` | Parallel witness batches, multi-pass minimization / deep budget / `--hunk-map`, and dual-compartment blind BASE review. |
 | Enterprise | `cg-enterprise attest` | OpenSSH evidence attestations and signed policy/runner bundles. |
 
 ### Helper Scripts &amp; Starter Profiles
@@ -126,7 +128,7 @@ python3 -B scripts/review_replay.py --cg-bin cg \
 Verify Countergreen witness artifacts with zero binary downloads (`mode: verifier`, MIT Python stdlib) — or run `mode: advisory` (`cg intake` + mutation triage) with a SHA-256-pinned Free release ([`action.yml`](action.yml), [Shadow CI Template](templates/workflows/countergreen-shadow.yml)):
 
 ```yaml
-- uses: rad-ox/countergreen@<release-sha>
+- uses: rad-ox/countergreen@v0.4.0 # pin the immutable release commit SHA in production
   with:
     mode: verifier     # zero-binary MIT verifier; or "advisory" for cg intake
     witness: path/to/witness.json
@@ -157,14 +159,27 @@ Dual-surface model ([`LICENSE`](LICENSE) · [`LICENSE-BINARY`](LICENSE-BINARY)):
 
 Each tool works standalone with zero cross-dependencies:
 
+### Which `rad-ox` tool fits your question?
+
+| Your question | Tool |
+|---|---|
+| *Did this change preserve the approved behavior contract?* | [**DRIFT**](https://github.com/rad-ox/drift) |
+| *CI is green, yet could a missing test hide a regression or partial fix?* | **Countergreen** *(you are here)* |
+| *Is this completion, fix, or benchmark claim backed by verifiable receipts?* | [**Assertide**](https://github.com/rad-ox/assertide) |
+| *Did a dependency bump silently shift consumer behavior or make a workaround obsolete?* | [**Keelpin**](https://github.com/rad-ox/keelpin) |
+| *Do stochastic or LLM evaluation runs clear an anytime-valid statistical gate?* | [**Riskweir**](https://github.com/rad-ox/riskweir) |
+| *Did an Agent Skill revision improve outcomes without routing drag or regressions?* | [**Tarebeam**](https://github.com/rad-ox/tarebeam) |
+| *Does this ticket or spec hide a decision that changes what gets built?* | [**Intentweld**](https://github.com/rad-ox/intentweld) |
+
 <table>
   <tr>
-    <td align="center" valign="top" width="16.6%"><a href="https://github.com/rad-ox/drift"><img src="https://raw.githubusercontent.com/rad-ox/drift/main/assets/icon.svg" width="36" height="36" alt="DRIFT" /><br /><strong>DRIFT</strong></a><br /><sub>Contract gate</sub></td>
-    <td align="center" valign="top" width="16.6%"><img src="assets/icon.svg" width="36" height="36" alt="Countergreen" /><br /><strong>Countergreen</strong><br /><sub><em>You are here</em></sub></td>
-    <td align="center" valign="top" width="16.6%"><a href="https://github.com/rad-ox/assertide"><img src="https://raw.githubusercontent.com/rad-ox/assertide/main/assets/icon.svg" width="36" height="36" alt="Assertide" /><br /><strong>Assertide</strong></a><br /><sub>Claim checks</sub></td>
-    <td align="center" valign="top" width="16.6%"><a href="https://github.com/rad-ox/keelpin"><img src="https://raw.githubusercontent.com/rad-ox/keelpin/main/assets/icon.svg" width="36" height="36" alt="Keelpin" /><br /><strong>Keelpin</strong></a><br /><sub>Upgrade locks</sub></td>
-    <td align="center" valign="top" width="16.6%"><a href="https://github.com/rad-ox/riskweir"><img src="https://raw.githubusercontent.com/rad-ox/riskweir/main/assets/icon.svg" width="36" height="36" alt="Riskweir" /><br /><strong>Riskweir</strong></a><br /><sub>Stat eval gate</sub></td>
-    <td align="center" valign="top" width="16.6%"><a href="https://github.com/rad-ox/tarebeam"><img src="https://raw.githubusercontent.com/rad-ox/tarebeam/main/assets/icon.svg" width="36" height="36" alt="Tarebeam" /><br /><strong>Tarebeam</strong></a><br /><sub>Skill evals</sub></td>
+    <td align="center" valign="top" width="14.2%"><a href="https://github.com/rad-ox/drift"><img src="https://raw.githubusercontent.com/rad-ox/drift/main/assets/icon.svg" width="36" height="36" alt="DRIFT" /><br /><strong>DRIFT</strong></a><br /><sub>Contract gate</sub></td>
+    <td align="center" valign="top" width="14.2%"><img src="assets/icon.svg" width="36" height="36" alt="Countergreen" /><br /><strong>Countergreen</strong><br /><sub><em>You are here</em></sub></td>
+    <td align="center" valign="top" width="14.2%"><a href="https://github.com/rad-ox/assertide"><img src="https://raw.githubusercontent.com/rad-ox/assertide/main/assets/icon.svg" width="36" height="36" alt="Assertide" /><br /><strong>Assertide</strong></a><br /><sub>Claim checks</sub></td>
+    <td align="center" valign="top" width="14.2%"><a href="https://github.com/rad-ox/keelpin"><img src="https://raw.githubusercontent.com/rad-ox/keelpin/main/assets/icon.svg" width="36" height="36" alt="Keelpin" /><br /><strong>Keelpin</strong></a><br /><sub>Upgrade locks</sub></td>
+    <td align="center" valign="top" width="14.2%"><a href="https://github.com/rad-ox/riskweir"><img src="https://raw.githubusercontent.com/rad-ox/riskweir/main/assets/icon.svg" width="36" height="36" alt="Riskweir" /><br /><strong>Riskweir</strong></a><br /><sub>Stat eval gate</sub></td>
+    <td align="center" valign="top" width="14.2%"><a href="https://github.com/rad-ox/tarebeam"><img src="https://raw.githubusercontent.com/rad-ox/tarebeam/main/assets/icon.svg" width="36" height="36" alt="Tarebeam" /><br /><strong>Tarebeam</strong></a><br /><sub>Skill evals</sub></td>
+    <td align="center" valign="top" width="14.2%"><a href="https://github.com/rad-ox/intentweld"><img src="https://raw.githubusercontent.com/rad-ox/intentweld/main/assets/icon.svg" width="36" height="36" alt="Intentweld" /><br /><strong>Intentweld</strong></a><br /><sub>Disambiguation</sub></td>
   </tr>
 </table>
 

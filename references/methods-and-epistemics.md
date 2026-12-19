@@ -19,6 +19,8 @@ No TOML, Stryker, or DRIFT required; `.drift/` never triggers handoff. Pick a ro
 
 For `R2`, probe applicable `hunk_context[].callee_consumers` (including `unpatched_sibling_callers`) and competing providers/defaults on `head` before policy, gap, or clean exit. If frames are truncated, search once within scope. Passing on the edited path is insufficient; residuals must involve the touched decision.
 
+For `R2`/`R3`, when a PR adds a public registration, command, schema, or handler, check expected consumers in declared binary targets as a `context_only` hypothesis—never a static gate. Promote to `defect_witness` only with an independent BASE oracle and replay on the compiled binary; never flag static absence on pure libraries or intermediate slices.
+
 ## Three contrast constructors
 
 | Constructor | Smallest useful contrast |
@@ -38,11 +40,11 @@ For `R2`, probe applicable `hunk_context[].callee_consumers` (including `unpatch
 
 Follow the [HEAD-first decision table](../SKILL.md#3-head-first-obligation-falsification--authority):
 
-- Defect: derive from unchanged independent BASE before comparing. Require a pinned ref, verbatim BASE quote (at least eight stripped UTF-8 bytes), clean suite, and repeated intended assertion failure on untouched `head`. Strict no-variant replay is the initial probe; never restore `base` as a variant.
+- Defect: derive from unchanged independent BASE before comparing. Require a pinned ref, verbatim BASE quote (>=8 stripped UTF-8 bytes), clean suite, and repeated intended assertion failure on untouched `head`. Strict no-variant replay is the initial probe; never restore `base` as a variant.
 - Policy: changelogs don't govern. Before closing without a question, check the edited path, non-default options/providers, and siblings against unchanged contracts. If all options change `head`, the unsettled-choice branch doesn't apply; defects still need independent evidence.
-- Gap: name a realistic input, warranted public distinction, and why the suite misses it. Require clean suites on `head` and the changed-line production-only variant; the candidate must pass untouched `head`, then consistently fail the variant. No `owner_question` fallback. A rejecting suite is `variant_already_caught`; no candidate contrast is `candidate_non_discriminating`; missing or unstable evidence is `inconclusive`.
+- Gap: name a realistic input, warranted public distinction, and why the suite misses it. Require clean suites on `head` and the changed-line production-only variant; candidate must pass untouched `head` and consistently fail the variant. No `owner_question` fallback. Rejecting suite → `variant_already_caught`; no contrast → `candidate_non_discriminating`; missing/unstable evidence → `inconclusive`.
 
-No falsifier: bounded no offer (two turns, no replay). Missing required execution: `partial`. Unsafe setup/red baseline: `safely_aborted`. Preserve `Timeout`; without provenance or test hashes, inspect directly. Rank additions with `scripts/budget_select.py`.
+No falsifier: bounded no offer (no replay). Missing required execution: `partial`. Unsafe setup/red baseline: `safely_aborted`. Preserve `Timeout`; without provenance or test hashes, inspect directly. Rank additions with `scripts/budget_select.py`.
 
 | `expected_source.kind` | What it authorizes |
 |---|---|
@@ -51,7 +53,7 @@ No falsifier: bounded no offer (two turns, no replay). Missing required executio
 | `reference_impl` | An independent pinned sibling, base class, slow path, or documented standard-library interface with matching semantics. |
 | `fixture` | Independently curated expected data, not a snapshot regenerated from `head`. |
 | `metamorphic` | A documented relation such as round trip or idempotence; not a concrete value the relation cannot determine. |
-| `owner_question` | No expected outcome. Supply `--policy-question` and two or more `--policy-option 'label::criterion'` arguments; after a clean baseline, replay does not run the candidate or variant. |
+| `owner_question` | No expected outcome. Pass `--policy-question` and >=2 `--policy-option 'label::criterion'`; after a clean baseline, candidate and variant do not run. |
 | `characterization` | Current behavior, including the BASE body of the edited function. Supports a gap only with explicit reviewer acknowledgment; never authorizes a defect. |
 
 ## Replay a witness
@@ -68,20 +70,20 @@ python3 -B scripts/review_replay.py \
   --no-require-base-attribution --sandbox-profile hermetic --out-dir review-output
 ```
 
-`--oracle PATH:LINE` reads exact `$base:PATH` bytes from a file outside `changed_files`; alternatively pass `--expected-source-ref`, `--expected-source-quote`, `--expected-source-blob-rev`, and `--expected-source-blob-path`.
+`--oracle PATH:LINE` reads `$base:PATH` bytes outside `changed_files`; or pass `--expected-source-ref`, `--expected-source-quote`, `--expected-source-blob-rev`, and `--expected-source-blob-path`.
 
-- Head-only `R3`: `--no-require-base-attribution` forwards `--skip-base-candidate`. BASE still supplies the oracle; record that the candidate did not run there. Otherwise use `--require-base-attribution` for defects.
+- Head-only `R3`: `--no-require-base-attribution` forwards `--skip-base-candidate` (BASE still supplies the oracle; note skipped BASE run). Otherwise use `--require-base-attribution` for defects.
 - Policy: omit candidate, variant, and oracle; use the policy flags above. Gap: after the passing HEAD probe, add `--variant-patch` or `--variant-file`. Unselected test: omit `--candidate-file`; use `--candidate-cmd` and `--expect-failure`.
 - `--cache-dir "$CG_CACHE"` reuses `suite_on_head` on retries/probe-to-variant runs. Cache and fresh outputs go outside scratch and repo; discard cache when out-of-Git dependencies change.
-- Stage candidate/variant and replay in the same trapped shell. Skip `--help`, `cat card.md`, and separate cleanup turns. The helper checks the pinned blob, preserves the witness bundle, and renders a card on V↔MIT parity. Report from JSON (`verified_parity`, `witness_class`, `semantic_status`, `baseline_status`, `attribution`, `reason`, `errors`, `source_modified_by_head`, `phases` with non-PASS `error_tail`, `error_tail_scope`, `warnings`).
+- Stage and replay in one trapped shell; the helper checks the pinned blob, preserves the witness bundle, and renders a card on V↔MIT parity. Report from JSON (`verified_parity`, `witness_class`, `semantic_status`, `baseline_status`, `attribution`, `reason`, `errors`, `source_modified_by_head`, `phases` with non-PASS `error_tail`, `error_tail_scope`, `warnings`).
 
-`cg intake --as md` caps at 3 KiB (`--scope <prefix>` narrows frames, not doc/spec). For dirty diffs use `scripts/worktree_snapshot.py --repo-root checkout` as `--head-ref` (unborn HEAD refused—never empty-tree; make one local BASE commit). `review_replay.py` accepts external `--config`/`--runner` (in-repo files refused; reuse `v-hermetic.toml` + read-only mounts for V).
+`cg intake --as md|json` is purely static (no replay; `--as md` caps at 3 KiB, `--scope <prefix>` narrows frames, not doc/spec). For dirty diffs pass `scripts/worktree_snapshot.py --repo-root checkout` as `--head-ref` (unborn HEAD refused; commit one BASE). `review_replay.py` accepts external `--config`/`--runner` (in-repo refused; reuse `v-hermetic.toml` + RO mounts for V).
 
-For direct `cg replay --strict-witness`, add `--candidate-patch`, `--skip-base-candidate` (head-only), and `--dir review-output/bundle` in an external directory (or `--out witness.json` + BASE blob from `git -C checkout show "$base:docs/catalog.md"`). Run `cg verify --json` and `python3 -B verifier/cg_verify.py --json` on `--dir` (or `witness.json --blob`), compare via `--compare-cli`, and require both `ok: true` before `cg verify --as md`.
+Direct `cg replay --strict-witness`: add `--candidate-patch`, `--skip-base-candidate` (head-only), external `--dir review-output/bundle` (or `--out witness.json` + `git -C checkout show "$base:<path>"` blob). Run `cg verify --json` and `verifier/cg_verify.py --json` with `--compare-cli`; require both `ok: true` before `cg verify --as md`.
 
-Defects need structured adapters: `pytest_junit`, `vitest_json`, `go_json`, `tap` (`none` otherwise). `go_json`/`tap` default to 2 MiB. See [Go](../examples/runners/go-hermetic.toml), [Cargo](../examples/runners/cargo-hermetic.toml), [Node](../examples/runners/node-test-hermetic.toml), and [V](../examples/runners/v-hermetic.toml). Direct `go test` adds `-json -count=1`; Cargo/Node/V bridges mirror failing tails before `Bail out!` (600s cap). Use hermetic `--mount-ro` for out-of-Git deps. Commands are split, not shell-evaluated. Setup, collection, compile, 126/127, teardown, bailout, and `report_over_limit` are not assertion failures.
+Defects need structured adapters: `pytest_junit`, `vitest_json`, `go_json`, `tap`, `cargo`, `cargo-nextest`, `v_test` (`none` otherwise; streams default to 2 MiB). Runners: [Go](../examples/runners/go-hermetic.toml), [Cargo](../examples/runners/cargo-hermetic.toml) ([Rust](rust-cargo.md)), [Node](../examples/runners/node-test-hermetic.toml), [V](../examples/runners/v-hermetic.toml). `go_json` adds `-json -count=1`; `v_test` adds `-nocolor -stats` + `VJOBS=1`; TAP bridges mirror tails before `Bail out!` (600s cap). Mount out-of-Git deps via `--mount-ro`; no shell eval. Setup, compile, 126/127, teardown, bailout, and `report_over_limit` are never assertion failures.
 
-Fallback only if `cg` is unavailable: `scripts/replay_witness.py` (**record-only / exit-code-only, no sandbox**). Pin `--head-ref`, pass suite/candidate commands and `--expected-source-file` for the BASE blob; inspect `output_tail`. `--base-ref` records context without BASE replay.
+Fallback without `cg`: `scripts/replay_witness.py` (**record/exit-code only, no sandbox**). Pin `--head-ref`, pass suite/candidate commands and `--expected-source-file` (BASE blob), inspect `output_tail`; `--base-ref` records context only.
 
 ## Trust and artifact ownership
 

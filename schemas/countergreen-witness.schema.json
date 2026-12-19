@@ -238,7 +238,7 @@
     "nullableStrings": { "anyOf": [{ "$ref": "#/$defs/strings" }, { "type": "null" }] },
     "nonnegativeInteger": { "type": "integer", "minimum": 0 },
     "positiveInteger": { "type": "integer", "minimum": 1 },
-    "adapter": { "enum": ["none", "pytest_junit", "vitest_json", "go_json", "tap"] },
+    "adapter": { "enum": ["none", "pytest_junit", "vitest_json", "go_json", "tap", "cargo", "cargo-nextest", "v_test"] },
     "sandboxProfile": { "enum": ["local_trusted", "hermetic", "untrusted_pr"] },
     "sandboxBackend": { "enum": ["worktree", "bwrap", "oci"] },
     "SandboxInfo": {

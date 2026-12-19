@@ -9,6 +9,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import shlex
 import sys
 
 
@@ -292,6 +293,31 @@ def _render_check_rows(phase: dict | None, control_ids: list[str]) -> list[str]:
     return rows
 
 
+def _reproduce_cmd_line(witness: dict, bundle_hint: str) -> str:
+    subj = witness.get("subject") or {}
+    cand_cmd = (subj.get("candidate") or {}).get("cmd") or []
+    verify_cmd = f"cg verify --dir {bundle_hint}"
+    if isinstance(cand_cmd, list) and cand_cmd and all(isinstance(x, str) for x in cand_cmd):
+        return f"`{_esc_md(shlex.join(cand_cmd))}` · `{verify_cmd}`"
+    return f"`{verify_cmd}`"
+
+
+def _promise_line(oracle: dict, rel_label: str, occ_note: str) -> str:
+    ref = oracle.get("ref") or oracle.get("blob_path") or oracle.get("kind") or "declared source"
+    quote = (oracle.get("quote") or "").strip()
+    if quote:
+        return f"- **Existing promise** (**Rule** · `{ref}` ({rel_label} ✓{occ_note})): “{_esc_md(quote)}”"
+    return f"- **Existing promise** (**Rule** · `{ref}` ({rel_label} ✓{occ_note}))"
+
+
+def _counterexample_line(phase: dict | None, repeats: int, net_label: str, *, variant: bool = False) -> str:
+    first_fc = (_first_attempt(phase).get("failed_checks") or [{}])[0]
+    tid = _esc_md(str(first_fc.get("test_id") or "candidate"))
+    sig = _esc_md(str(first_fc.get("signature") or _phase_outcome(phase)))
+    scope = "variant missed by existing suite" if variant else "PR HEAD"
+    return f"- **Observed counterexample:** `{tid}` — `{sig}` ({scope}; {repeats}× isolated, {net_label} ✓)"
+
+
 def render_review_card(
     witness: dict,
     *,
@@ -381,17 +407,15 @@ def render_review_card(
             "",
             f"**{_esc_md(title)}** ✎",
             "",
+            _promise_line(oracle, rel_label, occ_note),
+            _counterexample_line(cand_head, eff["repeats"], net_label),
+            f"- **Reproduce command:** {_reproduce_cmd_line(witness, bundle_hint)}",
+            "",
             f"| Replayed on HEAD ({eff['repeats']}× isolated, {net_label}) ✓ | |",
             "|---|---|",
             *_render_check_rows(cand_head, ctrl_ids),
             "",
         ]
-        if oracle.get("ref") or oracle.get("quote"):
-            ref = oracle.get("ref") or oracle.get("blob_path") or oracle.get("kind")
-            lines.append(f"**Rule** · `{ref}` ({rel_label} ✓{occ_note})")
-            if oracle.get("quote"):
-                lines.append(f"> “{oracle['quote'].strip()}”")
-            lines.append("")
         lines.append(f"**Origin** · `{conc['attribution']}` (`{br}`) — {br_desc}")
         lines.append("**Your call** · ① real bug · ② intended · ③ not useful — *nothing was changed or blocked.*")
         lines.append("")
@@ -424,18 +448,16 @@ def render_review_card(
             f"**{_esc_md(title)}** ✎",
             "*Existing suite passed on the variant; candidate caught it (does not prove a defect on HEAD).*",
             "",
+            _promise_line(oracle, rel_label, occ_note),
+            _counterexample_line(cand_var, eff["repeats"], net_label, variant=True),
+            f"- **Reproduce command:** {_reproduce_cmd_line(witness, bundle_hint)}",
+            "",
             f"| Replayed on variant ({eff['repeats']}× isolated, {net_label}) ✓ | |",
             "|---|---|",
             "| ✓ `existing_suite` | `PASS` on plausible variant (gap) |",
             *_render_check_rows(cand_var, ctrl_ids),
             "",
         ]
-        if oracle.get("ref") or oracle.get("quote"):
-            ref = oracle.get("ref") or oracle.get("blob_path") or oracle.get("kind")
-            lines.append(f"**Rule** · `{ref}` ({rel_label} ✓{occ_note})")
-            if oracle.get("quote"):
-                lines.append(f"> “{oracle['quote'].strip()}”")
-            lines.append("")
         lines.append("**Your call** · ① keep test · ② out of scope · ③ not useful — *nothing was changed or blocked.*")
         lines.append("")
         lines.append("<details><summary>Inspect choices · test &amp; variant · rule &amp; exceptions · reproduce locally</summary>")

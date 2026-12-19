@@ -15,6 +15,11 @@ import sys
 
 RECORD = "countergreen.record/1"
 WITNESS_V2 = "countergreen.witness/2"
+SHRINK_V1 = "countergreen.shrink/1"
+HANDOFF_V1 = "countergreen.handoff/1"
+STUB_LANGUAGES = frozenset(("python_pytest", "python_unittest", "js_ts", "rust_cargo", "java_junit", "go_test"))
+CONTRACT_ID_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
+PROFILE_RE = re.compile(r"[a-z0-9][a-z0-9_-]*@[0-9]+")
 COMPLETIONS = "completed partial failed safely_aborted"
 SOURCES = "spec doc reference_impl fixture metamorphic owner_question characterization"
 INDEPENDENT_SOURCES = frozenset(("spec", "doc", "reference_impl", "fixture", "metamorphic"))
@@ -33,7 +38,7 @@ SOURCE_RELATIONS = "unchanged_blob unchanged_span changed_span absent unverified
 PHASES = ("suite_on_head", "candidate_on_head", "suite_on_variant", "candidate_on_variant",
           "combined_on_head", "combined_on_variant", "candidate_on_base")
 V1_PHASES = ("suite_on_head", "suite_on_variant", "candidate_on_head", "candidate_on_variant")
-ADAPTERS = ("none", "pytest_junit", "vitest_json", "go_json", "tap")
+ADAPTERS = ("none", "pytest_junit", "vitest_json", "go_json", "tap", "cargo", "cargo-nextest", "v_test")
 STRUCTURED_ADAPTERS = frozenset(ADAPTERS) - {"none"}
 ATTEMPT_OUTCOMES = "PASS ASSERT_FAIL EXCEPTION_FAIL ERROR SKIP ZERO_TESTS TIMEOUT INVENTORY_MISMATCH"
 PREFLIGHT_ORACLE_REASONS = frozenset("""
@@ -757,13 +762,16 @@ def eval_base(head, base_pw, ef, ctrl, repeats):
             return "inventory_diverged", "unknown"
         return "pass_on_base", "introduced_candidate"
     if ok_fail(base, eval_positive_control(base_pw, ctrl)):
-        if both and Counter(base["executed_ids"]) != Counter(head["executed_ids"]):
+        if not both:
+            return "different_check_or_signature", "unknown"
+        if Counter(base["executed_ids"]) != Counter(head["executed_ids"]):
             return "inventory_diverged", "unknown"
-        same_ids = not both or Counter(c["test_id"] for c in base["failed_checks"]) == Counter(c["test_id"] for c in head["failed_checks"])
-        if ef:
-            same_prop = any(ef in c["signature"] for c in base["failed_checks"])
-        else:
-            same_prop = (not both) or (bool(base["failed_checks"]) and fc_bag(base["failed_checks"]) == fc_bag(head["failed_checks"]))
+        same_ids = Counter(c["test_id"] for c in base["failed_checks"]) == Counter(c["test_id"] for c in head["failed_checks"])
+        same_prop = (
+            bool(base["failed_checks"])
+            and fc_bag(base["failed_checks"]) == fc_bag(head["failed_checks"])
+            and (not ef or any(ef in c["signature"] for c in base["failed_checks"]))
+        )
         return ("same_check_and_signature", "preexisting_candidate") if (same_ids and same_prop) else ("different_check_or_signature", "unknown")
     return ("symbol_absent_on_base" if base["has_symbol_error"] else "base_runtime_error"), "unknown"
 
@@ -1051,6 +1059,280 @@ def result(errors, derived=None):
     return dict(ok=not errors, errors=sorted(errors), re_derived=derived or {})
 
 
+def _is_subsequence(sub, orig):
+    i = 0
+    for item in orig:
+        if i < len(sub) and item == sub[i]:
+            i += 1
+    return i == len(sub)
+
+
+def verify_shrink_v1(value, errors):
+    root_keys = ("action_authority", "attempts", "budget_exhausted", "certificate", "domain",
+                 "input_satisfies_predicate", "max_attempts", "minimized_lines", "original_lines",
+                 "owner_decision", "schema")
+    cert_keys = ("domain_size", "global_minimum_claimed", "one_minimal_verified", "status",
+                 "verified_domain", "verified_removals_rejected")
+    shape_ok = True
+    for req in root_keys:
+        if req not in value:
+            errors.append(f"$.{req}: required property missing")
+            shape_ok = False
+    for key in value:
+        if key not in root_keys:
+            errors.append(f"$.{key}: unexpected property")
+            shape_ok = False
+    if not shape_ok:
+        return {}
+    if value["owner_decision"] is not None:
+        errors.append("$.owner_decision: expected NoneType")
+        shape_ok = False
+    if value["action_authority"] != "none":
+        errors.append('$.action_authority: expected "none"')
+        shape_ok = False
+    domain = value["domain"]
+    if domain != "lines":
+        errors.append('$.domain: expected "lines"')
+        shape_ok = False
+    max_att = value["max_attempts"]
+    if not integer(max_att) or int(max_att) < 1:
+        errors.append("$.max_attempts: expected positive integer")
+        shape_ok = False
+    attempts = value["attempts"]
+    if not integer(attempts) or int(attempts) < 1:
+        errors.append("$.attempts: expected positive integer")
+        shape_ok = False
+    if type(value["budget_exhausted"]) is not bool:
+        errors.append("$.budget_exhausted: expected bool")
+        shape_ok = False
+    if type(value["input_satisfies_predicate"]) is not bool:
+        errors.append("$.input_satisfies_predicate: expected bool")
+        shape_ok = False
+    orig = value["original_lines"]
+    if type(orig) is not list or not all(type(x) is str for x in orig):
+        errors.append("$.original_lines: expected array of strings")
+        shape_ok = False
+    mini = value["minimized_lines"]
+    if type(mini) is not list or not all(type(x) is str for x in mini):
+        errors.append("$.minimized_lines: expected array of strings")
+        shape_ok = False
+    cert = value["certificate"]
+    if type(cert) is not dict:
+        errors.append("$.certificate: expected object")
+        return {}
+    cert_ok = True
+    for req in cert_keys:
+        if req not in cert:
+            errors.append(f"$.certificate.{req}: required property missing")
+            cert_ok = False
+    for key in cert:
+        if key not in cert_keys:
+            errors.append(f"$.certificate.{key}: unexpected property")
+            cert_ok = False
+    if not cert_ok:
+        return {}
+    if cert["global_minimum_claimed"] is not False:
+        errors.append("certificate.global_minimum_claimed must be false")
+    if type(cert["one_minimal_verified"]) is not bool:
+        errors.append("$.certificate.one_minimal_verified: expected bool")
+        shape_ok = False
+    dom_size = cert["domain_size"]
+    if not integer(dom_size) or int(dom_size) < 0:
+        errors.append("$.certificate.domain_size: expected nonnegative integer")
+        shape_ok = False
+    rej = cert["verified_removals_rejected"]
+    if not integer(rej) or int(rej) < 0:
+        errors.append("$.certificate.verified_removals_rejected: expected nonnegative integer")
+        shape_ok = False
+    cert_status = cert["status"]
+    if cert_status not in ("one_minimal_verified", "budget_exhausted", "input_did_not_satisfy_predicate"):
+        errors.append("$.certificate.status: invalid status")
+        shape_ok = False
+    if not shape_ok:
+        return {}
+    max_att, attempts, dom_size, rej = int(max_att), int(attempts), int(dom_size), int(rej)
+    if cert["verified_domain"] != domain:
+        errors.append("certificate.verified_domain mismatch")
+    if attempts > max_att:
+        errors.append("attempts exceeds max_attempts")
+    if not _is_subsequence(mini, orig):
+        errors.append("minimized_lines is not an order-preserving subsequence of original_lines")
+    if dom_size != len(mini):
+        errors.append("certificate.domain_size mismatch")
+    if rej > len(mini):
+        errors.append("certificate.verified_removals_rejected exceeds domain_size")
+    budget_exhausted = value["budget_exhausted"]
+    satisfied = value["input_satisfies_predicate"]
+    exp_status, exp_one_min = "one_minimal_verified", True
+    if not satisfied:
+        exp_status, exp_one_min = "input_did_not_satisfy_predicate", False
+        if budget_exhausted:
+            errors.append("budget_exhausted must be false when input_satisfies_predicate is false")
+        if attempts != 1:
+            errors.append("attempts must be 1 when input_satisfies_predicate is false")
+        if mini != orig:
+            errors.append("minimized_lines must equal original_lines when input_satisfies_predicate is false")
+        if rej != 0:
+            errors.append("certificate.verified_removals_rejected must be 0 when input_satisfies_predicate is false")
+    elif budget_exhausted:
+        exp_status, exp_one_min = "budget_exhausted", False
+        if attempts != max_att:
+            errors.append("attempts must equal max_attempts when budget_exhausted is true")
+    else:
+        if rej != len(mini):
+            errors.append("certificate.verified_removals_rejected must equal domain_size for one_minimal_verified")
+    if cert_status != exp_status:
+        errors.append(f"certificate.status mismatch: expected {exp_status}, got {cert_status}")
+    if cert["one_minimal_verified"] != exp_one_min:
+        errors.append("certificate.one_minimal_verified mismatch")
+    return {
+        "certificate_status": exp_status,
+        "global_minimum_claimed": "false",
+        "one_minimal_verified": "true" if exp_one_min else "false",
+    }
+
+
+def _check_closed_keys(obj, path, allowed, errors):
+    ok = True
+    for req in allowed:
+        if req not in obj:
+            errors.append(f"{path}.{req}: required property missing")
+            ok = False
+    for key in obj:
+        if key not in allowed:
+            errors.append(f"{path}.{key}: unexpected property")
+            ok = False
+    return ok
+
+
+def _is_safe_stub_filename(name):
+    if type(name) is not str or not name or name in (".", "..") or ".." in name:
+        return False
+    return not any(c in ("/", "\\", "\x00") or ord(c) < 0x20 for c in name)
+
+
+def verify_handoff_v1(value, errors):
+    if type(value) is not dict:
+        errors.append("$: expected object")
+        return {}
+    root_keys = (
+        "action_authority", "adapter", "approval_omitted", "artifacts", "contract_id",
+        "draft_only", "drift_schema", "oracle", "owner_accepted_flag", "owner_decision",
+        "profile", "receipt_digest", "schema", "source_schema", "source_semantic_status",
+    )
+    if not _check_closed_keys(value, "$", root_keys, errors):
+        return {}
+    shape_ok = True
+    if value["owner_decision"] is not None:
+        errors.append("$.owner_decision: expected NoneType")
+        shape_ok = False
+    if value["action_authority"] != "none":
+        errors.append('$.action_authority: expected "none"')
+        shape_ok = False
+    if value["draft_only"] is not True:
+        errors.append("draft_only must be true")
+        shape_ok = False
+    if value["approval_omitted"] is not True:
+        errors.append("approval_omitted must be true")
+        shape_ok = False
+    if value["owner_accepted_flag"] is not True:
+        errors.append("owner_accepted_flag must be true")
+        shape_ok = False
+    if value["drift_schema"] != "0.3":
+        errors.append('$.drift_schema: expected "0.3"')
+        shape_ok = False
+    contract_id = value["contract_id"]
+    if type(contract_id) is not str or not CONTRACT_ID_RE.fullmatch(contract_id):
+        errors.append("$.contract_id: invalid contract_id")
+        shape_ok = False
+    profile = value["profile"]
+    if type(profile) is not str or not PROFILE_RE.fullmatch(profile):
+        errors.append("$.profile: invalid profile")
+        shape_ok = False
+    rd = value["receipt_digest"]
+    if type(rd) is not str or not HEX.fullmatch(rd):
+        errors.append("$.receipt_digest: expected 64-char hex sha256")
+        shape_ok = False
+    src_schema = value["source_schema"]
+    if src_schema not in (WITNESS_V2, RECORD):
+        errors.append("$.source_schema: invalid source_schema")
+        shape_ok = False
+    sem = value["source_semantic_status"]
+    if sem not in ("defect_witness", "gap_witness"):
+        errors.append("$.source_semantic_status: must be defect_witness or gap_witness")
+        shape_ok = False
+    if value["adapter"] not in ADAPTERS:
+        errors.append("$.adapter: invalid adapter")
+        shape_ok = False
+    oracle = value["oracle"]
+    if type(oracle) is not dict:
+        errors.append("$.oracle: expected object")
+        return {}
+    if not _check_closed_keys(oracle, "$.oracle", ("kind", "ref"), errors):
+        return {}
+    okind = oracle["kind"]
+    if type(okind) is not str or okind not in SOURCES.split() or okind == "owner_question":
+        errors.append("$.oracle.kind: invalid or disallowed oracle kind")
+        shape_ok = False
+    if type(oracle["ref"]) is not str or not oracle["ref"]:
+        errors.append("$.oracle.ref: expected non-empty string")
+        shape_ok = False
+    arts = value["artifacts"]
+    if type(arts) is not dict:
+        errors.append("$.artifacts: expected object")
+        return {}
+    if not _check_closed_keys(arts, "$.artifacts", ("contract", "test_stub"), errors):
+        return {}
+    contract = arts["contract"]
+    if type(contract) is not dict:
+        errors.append("$.artifacts.contract: expected object")
+        return {}
+    if not _check_closed_keys(contract, "$.artifacts.contract", ("bytes", "rel_path", "sha256"), errors):
+        return {}
+    c_bytes = contract["bytes"]
+    if not integer(c_bytes) or int(c_bytes) < 1:
+        errors.append("$.artifacts.contract.bytes: expected positive integer")
+        shape_ok = False
+    c_rel = contract["rel_path"]
+    c_sha = contract["sha256"]
+    if type(c_sha) is not str or not HEX.fullmatch(c_sha):
+        errors.append("$.artifacts.contract.sha256: expected 64-char hex sha256")
+        shape_ok = False
+    stub = arts["test_stub"]
+    if type(stub) is not dict:
+        errors.append("$.artifacts.test_stub: expected object")
+        return {}
+    if not _check_closed_keys(stub, "$.artifacts.test_stub", ("bytes", "language", "rel_path", "sha256"), errors):
+        return {}
+    s_bytes = stub["bytes"]
+    if not integer(s_bytes) or int(s_bytes) < 1:
+        errors.append("$.artifacts.test_stub.bytes: expected positive integer")
+        shape_ok = False
+    s_lang = stub["language"]
+    if type(s_lang) is not str or s_lang not in STUB_LANGUAGES:
+        errors.append("$.artifacts.test_stub.language: invalid stub language")
+        shape_ok = False
+    if not _is_safe_stub_filename(stub["rel_path"]):
+        errors.append("$.artifacts.test_stub.rel_path: invalid relative filename")
+        shape_ok = False
+    s_sha = stub["sha256"]
+    if type(s_sha) is not str or not HEX.fullmatch(s_sha):
+        errors.append("$.artifacts.test_stub.sha256: expected 64-char hex sha256")
+        shape_ok = False
+    if not shape_ok:
+        return {}
+    if c_rel != f"{contract_id}.toml":
+        errors.append("artifacts.contract.rel_path mismatch")
+    return {
+        "approval_omitted": "true",
+        "contract_id": contract_id,
+        "draft_only": "true",
+        "drift_schema": "0.3",
+        "source_semantic_status": sem,
+        "stub_language": s_lang,
+    }
+
+
 def verify(value, *, blob=None, bundle_dir=None, review=None):
     schema = value.get("schema") if isinstance(value, dict) else None
     errors = []
@@ -1062,6 +1344,10 @@ def verify(value, *, blob=None, bundle_dir=None, review=None):
             shape, rules = RECORD_KINDS[kind]
             errors = shape_errors(value, shape)
             derived = rules(value, errors) if not errors else {}
+        elif schema == SHRINK_V1:
+            derived = verify_shrink_v1(value, errors)
+        elif schema == HANDOFF_V1:
+            derived = verify_handoff_v1(value, errors)
         elif schema == WITNESS_V2:
             errors = shape_errors(value, WITNESS_V2_SHAPE)
             derived = verify_witness_v2(value, errors, blob=blob, bundle_dir=bundle_dir, review=review) if not errors else {}
@@ -1285,6 +1571,44 @@ def self_test():
     w_base["conclusion"]["attribution"] = "unknown"
     expect("BASE error preserves HEAD defect", verify(_finalize_witness(w_base)))
 
+    # C1 (2A-8): generic --expect-failure must not falsely promote differing properties to preexisting_candidate.
+    w_c1_diff = _witness_v2()
+    w_c1_diff["subject"]["base_rev"] = "a" * 40
+    w_c1_diff["policy"]["effective"]["expect_failure"] = "AssertionError"
+    w_c1_diff["phases"]["candidate_on_head"] = _phase_v2("ASSERT_FAIL", ids=("test_prop",), sig="AssertionError: zero")
+    w_c1_diff["phases"]["candidate_on_base"] = _phase_v2("ASSERT_FAIL", ids=("test_prop",), sig="AssertionError: rounding")
+    w_c1_diff["conclusion"]["base_relation"] = "different_check_or_signature"
+    w_c1_diff["conclusion"]["attribution"] = "unknown"
+    expect("C1 generic expect_failure different property stays unknown", verify(_finalize_witness(w_c1_diff)))
+    w_c1_forged = json.loads(json.dumps(w_c1_diff))
+    w_c1_forged["conclusion"]["base_relation"] = "same_check_and_signature"
+    w_c1_forged["conclusion"]["attribution"] = "preexisting_candidate"
+    expect("C1 forged preexisting on generic expect_failure rejected", verify(_finalize_witness(w_c1_forged)),
+           "attribution mismatch")
+    w_c1_same = _witness_v2()
+    w_c1_same["subject"]["base_rev"] = "a" * 40
+    w_c1_same["policy"]["effective"]["expect_failure"] = "AssertionError"
+    w_c1_same["phases"]["candidate_on_head"] = _phase_v2("ASSERT_FAIL", ids=("test_prop",), sig="AssertionError: zero")
+    w_c1_same["phases"]["candidate_on_base"] = _phase_v2("ASSERT_FAIL", ids=("test_prop",), sig="AssertionError: zero")
+    w_c1_same["conclusion"]["base_relation"] = "same_check_and_signature"
+    w_c1_same["conclusion"]["attribution"] = "preexisting_candidate"
+    expect("C1 generic expect_failure identical property promotes preexisting", verify(_finalize_witness(w_c1_same)))
+    w_c1_unstruct = _witness_v2()
+    w_c1_unstruct["subject"]["base_rev"] = "a" * 40
+    w_c1_unstruct["policy"]["effective"]["strict_witness"] = False
+    w_c1_unstruct["policy"]["effective"]["adapter"] = "none"
+    w_c1_unstruct["phases"]["suite_on_head"] = _phase_v2("PASS", ids=(), adapter="none")
+    w_c1_unstruct["phases"]["candidate_on_head"] = _phase_v2("ASSERT_FAIL", ids=(), adapter="none")
+    w_c1_unstruct["phases"]["candidate_on_base"] = _phase_v2("ASSERT_FAIL", ids=(), adapter="none")
+    w_c1_unstruct["conclusion"]["base_relation"] = "different_check_or_signature"
+    w_c1_unstruct["conclusion"]["attribution"] = "unknown"
+    expect("C1 unstructured base failure cannot promote preexisting", verify(_finalize_witness(w_c1_unstruct)))
+    w_c1_unstruct_forged = json.loads(json.dumps(w_c1_unstruct))
+    w_c1_unstruct_forged["conclusion"]["base_relation"] = "same_check_and_signature"
+    w_c1_unstruct_forged["conclusion"]["attribution"] = "preexisting_candidate"
+    expect("C1 forged preexisting on unstructured failure rejected", verify(_finalize_witness(w_c1_unstruct_forged)),
+           "attribution mismatch")
+
     # Multiset duplicate preservation in gap_witness!
     w_dup = _witness_v2()
     w_dup["subject"]["variant"]["present"] = True
@@ -1310,7 +1634,100 @@ def self_test():
     expect("blob tampered", verify(_witness_v2(), blob=b"The wrong quote."), "blob_sha256 mismatch")
     expect("legacy receipt/2 rejected", verify(dict(schema="countergreen.receipt/2")),
            "expected countergreen.record/1 or countergreen.witness/2")
+
+    # 2C-1: Free countergreen.shrink/1 verification (1-minimal certificate vs budget_exhausted vs forged global minimum).
+    shrink_ok = dict(
+        schema=SHRINK_V1, owner_decision=None, action_authority="none", domain="lines",
+        max_attempts=32, attempts=6, budget_exhausted=False, input_satisfies_predicate=True,
+        original_lines=["noise", "trigger", "more"], minimized_lines=["trigger"],
+        certificate=dict(verified_domain="lines", status="one_minimal_verified",
+                         one_minimal_verified=True, global_minimum_claimed=False,
+                         domain_size=1, verified_removals_rejected=1),
+    )
+    expect("shrink/1 one_minimal_verified", verify(shrink_ok))
+    shrink_global = json.loads(json.dumps(shrink_ok))
+    shrink_global["certificate"]["global_minimum_claimed"] = True
+    expect("shrink/1 forged global minimum rejected", verify(shrink_global), "global_minimum_claimed must be false")
+    shrink_budget = dict(
+        schema=SHRINK_V1, owner_decision=None, action_authority="none", domain="lines",
+        max_attempts=2, attempts=2, budget_exhausted=True, input_satisfies_predicate=True,
+        original_lines=["n1", "trigger", "n2"], minimized_lines=["trigger", "n2"],
+        certificate=dict(verified_domain="lines", status="budget_exhausted",
+                         one_minimal_verified=False, global_minimum_claimed=False,
+                         domain_size=2, verified_removals_rejected=0),
+    )
+    expect("shrink/1 budget_exhausted", verify(shrink_budget))
+    shrink_bad_cert = json.loads(json.dumps(shrink_budget))
+    shrink_bad_cert["certificate"]["one_minimal_verified"] = True
+    expect("shrink/1 forged one_minimal on budget_exhausted rejected", verify(shrink_bad_cert),
+           "one_minimal_verified mismatch")
+    # 2C-2: native cargo, cargo-nextest, and v_test adapters recognized as structured adapters.
+    for native_adapter, ok_id, bug_id, sig in (
+        ("cargo", "pkg/lib/test_ok", "pkg/lib/test_bug", "assertion `left == right` failed"),
+        ("cargo-nextest", "pkg/lib/test_ok", "pkg/lib/test_bug", "assertion `left == right` failed"),
+        ("v_test", "pkg/core_test.v::test_ok", "pkg/core_test.v::test_bug", "pkg/core_test.v:9: assert x == 4"),
+    ):
+        w_nat = _witness_v2()
+        w_nat["policy"]["effective"]["adapter"] = native_adapter
+        w_nat["phases"]["suite_on_head"] = _phase_v2("PASS", ids=(ok_id,), adapter=native_adapter)
+        w_nat["phases"]["candidate_on_head"] = _phase_v2(
+            "ASSERT_FAIL", ids=(bug_id,), adapter=native_adapter, sig=sig,
+        )
+        expect(f"native {native_adapter} witness", verify(_finalize_witness(w_nat)))
+    # Handoff manifest countergreen.handoff/1 verification.
+    handoff_ok = dict(
+        schema=HANDOFF_V1, owner_decision=None, action_authority="none", draft_only=True,
+        approval_omitted=True, owner_accepted_flag=True, drift_schema="0.3",
+        contract_id="catalog-lookup-defect", profile="cg-cli@1",
+        receipt_digest="a" * 64, source_schema=WITNESS_V2,
+        source_semantic_status="defect_witness", adapter="pytest_junit",
+        oracle=dict(kind="doc", ref="docs/catalog.md:12"),
+        artifacts=dict(
+            contract=dict(rel_path="catalog-lookup-defect.toml", sha256="b" * 64, bytes=420),
+            test_stub=dict(rel_path="test_catalog_lookup_defect.py", language="python_pytest",
+                           sha256="c" * 64, bytes=280),
+        ),
+    )
+    expect("handoff/1 valid draft", verify(handoff_ok))
+    handoff_no_draft = json.loads(json.dumps(handoff_ok))
+    handoff_no_draft["draft_only"] = False
+    expect("handoff/1 non-draft rejected", verify(handoff_no_draft), "draft_only must be true")
+    handoff_approved = json.loads(json.dumps(handoff_ok))
+    handoff_approved["approval_omitted"] = False
+    expect("handoff/1 approval_omitted=false rejected", verify(handoff_approved), "approval_omitted must be true")
+    handoff_policy = json.loads(json.dumps(handoff_ok))
+    handoff_policy["source_semantic_status"] = "unresolved_policy"
+    expect("handoff/1 unresolved_policy rejected", verify(handoff_policy), "must be defect_witness or gap_witness")
     return dict(result(failures), passed=count - len(failures), total=count)
+
+
+def _counterexample_summary(w, sem, replay_st, reason):
+    phases = w.get("phases") if type(w.get("phases")) is dict else {}
+    phase_key = "candidate_on_head" if sem == "defect_witness" else (
+        "candidate_on_variant" if sem == "gap_witness" else ""
+    )
+    if phase_key:
+        ph = phases.get(phase_key) if type(phases.get(phase_key)) is dict else {}
+        atts = ph.get("attempts") if type(ph.get("attempts")) is list else []
+        if atts and type(atts[0]) is dict:
+            fcs = atts[0].get("failed_checks") if type(atts[0].get("failed_checks")) is list else []
+            if fcs and type(fcs[0]) is dict:
+                tid = fcs[0].get("test_id") if type(fcs[0].get("test_id")) is str else ""
+                sig = fcs[0].get("signature") if type(fcs[0].get("signature")) is str else ""
+                if tid and sig:
+                    return f"`{tid}` ({sig})"
+    return f"{replay_st} · {reason}"
+
+
+def _reproduce_command_md(w):
+    subj = w.get("subject") if type(w.get("subject")) is dict else {}
+    cand = subj.get("candidate") if type(subj.get("candidate")) is dict else {}
+    cand_cmd = cand.get("cmd") if type(cand.get("cmd")) is list else []
+    test_cmd = subj.get("test_cmd") if type(subj.get("test_cmd")) is list else []
+    items = cand_cmd if cand_cmd else test_cmd
+    if not items:
+        return "cg verify"
+    return " ".join(x if type(x) is str else "" for x in items)
 
 
 def review_markdown(checked, code, witness=None, oracle_blob=None):
@@ -1320,17 +1737,36 @@ def review_markdown(checked, code, witness=None, oracle_blob=None):
     if w:
         conc = w.get("conclusion") if type(w.get("conclusion")) is dict else {}
         claim = w.get("oracle") if type(w.get("oracle")) is dict else {}
-        sb = conc.get("sandbox") if type(conc.get("sandbox")) is dict else {}
-        lines += [
-            "",
-            f"**Semantic:** {conc.get('semantic_status', '—')} · **Replay:** {conc.get('replay_status', '—')} · "
-            f"**Attribution:** {conc.get('attribution', '—')} ({conc.get('base_relation', '—')})",
-            f"**Reason:** {conc.get('reason_code', '—')} · **Control:** {conc.get('positive_control', '—')}",
-            f"**Oracle:** {claim.get('kind', '—')} · {claim.get('ref') or '—'} · {claim.get('source_relation', '—')}",
-            f"**Sandbox:** {sb.get('profile', '—')} / {sb.get('backend', '—')} · "
-            f"network denied: {'true' if sb.get('network_denied') else 'false'} · "
-            f"cleanup verified: {'true' if sb.get('cleanup_verified') else 'false'}",
-        ]
+        sem = conc.get("semantic_status", "") if type(conc.get("semantic_status")) is str else ""
+        pq = claim.get("policy_question") if type(claim.get("policy_question")) is dict else {}
+        pq_q = pq.get("question", "") if type(pq.get("question")) is str else ""
+        if sem == "unresolved_policy" and pq_q:
+            lines += ["", f"**Owner question:** {pq_q}"]
+            opts = pq.get("options") if type(pq.get("options")) is list else []
+            for item in opts:
+                if type(item) is dict:
+                    lbl = item.get("label", "") if type(item.get("label")) is str else ""
+                    crit = item.get("acceptance_criterion", "") if type(item.get("acceptance_criterion")) is str else ""
+                    lines.append(f"- Option `{lbl}`: {crit}")
+        else:
+            ref_raw = claim.get("ref") if type(claim.get("ref")) is str else ""
+            ref_txt = ref_raw if ref_raw else "—"
+            quote = claim.get("quote") if type(claim.get("quote")) is str else ""
+            quote_suffix = f" — “{quote}”" if quote else ""
+            replay_st = conc.get("replay_status", "") if type(conc.get("replay_status")) is str else ""
+            reason = conc.get("reason_code", "") if type(conc.get("reason_code")) is str else ""
+            detail = _counterexample_summary(w, sem, replay_st, reason)
+            repro = _reproduce_command_md(w)
+            kind = claim.get("kind", "") if type(claim.get("kind")) is str else ""
+            src_rel = claim.get("source_relation", "") if type(claim.get("source_relation")) is str else ""
+            attr = conc.get("attribution", "") if type(conc.get("attribution")) is str else ""
+            base_rel = conc.get("base_relation", "") if type(conc.get("base_relation")) is str else ""
+            lines += [
+                "",
+                f"- **Existing promise:** {kind} · `{ref_txt}` ({src_rel}){quote_suffix}",
+                f"- **Observed counterexample:** {sem} · {detail} · {attr} ({base_rel})",
+                f"- **Reproduce command:** `{repro}`",
+            ]
     elif "total" in checked:
         lines += ["", f"**Self-test:** {checked['passed']}/{checked['total']} passed"]
     lines += ["", "Owner decision: null"]

@@ -569,7 +569,7 @@ def _review_with_resolved_policy(args, started, repo, protected, out, witness, c
         raise ValueError("--test-cmd is required unless supplied by --config/--runner")
     if has_candidate and not has_variant and args.expected_source_kind != "owner_question" and effective_adapter == "none":
         raise ValueError(
-            "strict defect replay requires a structured --adapter (pytest_junit, vitest_json, go_json, or tap), not 'none'"
+            "strict defect replay requires a structured --adapter (pytest_junit, vitest_json, go_json, tap, cargo, cargo-nextest, or v_test), not 'none'"
         )
 
     candidate_argv = shlex.split(args.candidate_cmd) if args.candidate_cmd else None
@@ -638,7 +638,7 @@ def _review_with_resolved_policy(args, started, repo, protected, out, witness, c
     for item in args.env_set:
         replay.extend(("--env-set", item))
     max_output = args.max_output_bytes
-    if max_output is None and effective_adapter in ("go_json", "tap") and not has_cfg_max_output:
+    if max_output is None and effective_adapter in ("go_json", "tap", "cargo", "cargo-nextest", "v_test") and not has_cfg_max_output:
         max_output = STREAM_DEFAULT_MAX_OUTPUT_BYTES
     if max_output is not None:
         replay.extend(("--max-output-bytes", str(max_output)))
@@ -805,7 +805,7 @@ def main(argv=None):
     parser.add_argument("--expected-source-kind", required=True, choices=(
         "spec", "doc", "reference_impl", "fixture", "metamorphic", "owner_question", "characterization",
     ))
-    parser.add_argument("--adapter", choices=("pytest_junit", "vitest_json", "go_json", "tap", "none"))
+    parser.add_argument("--adapter", choices=("pytest_junit", "vitest_json", "go_json", "tap", "cargo", "cargo-nextest", "v_test", "none"))
     parser.add_argument("--profile", help="named immutable policy profile (e.g. starter)")
     parser.add_argument("--sandbox-profile", choices=("local_trusted", "hermetic"))
     parser.add_argument("--control-test-id", action="append", default=[], metavar="TEST_ID")
