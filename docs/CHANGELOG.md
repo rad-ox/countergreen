@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.5.0 (2026-12-29)
+
+- **Zero-argument `cg` and `cg check`:** Run BASE's test files on HEAD's code in private copies and flag a possible false green when they fail there while HEAD's own suite passes. A failure counts only if the same test passes on BASE. Emits `countergreen.check/1`, re-derived by both `cg verify` and the MIT verifier.
+- **`cg try <test> --because <path:line>`:** Replay one test file against HEAD and BASE, quoting one line that already exists on BASE. Emits `countergreen.witness/2` and the review card. Its two repeats run in parallel under `hermetic` only; other profiles share ports and caches and stay sequential, as does `cg replay`.
+- **`cg history`:** Read-only backtest of `cg check` over past first-parent commits (`--limit`, `--since`), emitting `countergreen.history/1`.
+- **GitHub Action `mode: check`:** One read-only step that reports a warning and a job summary. **Changed default:** `mode` is now `check`, which runs repository tests; set `mode: advisory` to keep the previous behavior. Published releases pin their own tarball digest.
+- **`minimize` is now Free, and `cg shrink --max-attempts` has no cap.** Pro keeps `batch` and `blind`; Enterprise keeps `attest`, `untrusted_pr`, and signed policy.
+- **Runner detection:** `cg init` now recognizes Cargo and V natively, tells Jest, Vitest and `node --test` apart, and adds Maven and Gradle with read-only dependency-cache notes. Unknown runners such as Mocha are no longer reported as Vitest.
+- **Adapter fixes:** Vitest and Jest file IDs no longer contain the private attempt directory, which made repeated failures look flaky; hermetic IDs change from `/repo/x.test.js::…` to `x.test.js::…`. Jest matcher failures and `node:test` JUnit failures are classified as assertions.
+
 ## v0.4.1 (2026-12-29)
 
 - **Replay cache & hermetic correctness fixes:** Include `suite_on_head` executed IDs in `cache_key()` for `candidate_on_head` and `suite_on_variant` to prevent cross-suite cache poisoning; propagate `sandbox.network_denied` across warm cached `hermetic` replays; fix `$if windows` cross-compilation in `cg/runner/phase.v` across all editions.

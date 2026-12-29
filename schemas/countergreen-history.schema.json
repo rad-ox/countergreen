@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "countergreen-history.schema.json",
+  "title": "Countergreen history: read-only backtest of past commits",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "owner_decision",
+    "action_authority",
+    "subject",
+    "commits",
+    "summary"
+  ],
+  "properties": {
+    "schema": {
+      "const": "countergreen.history/1"
+    },
+    "owner_decision": {
+      "type": "null"
+    },
+    "action_authority": {
+      "const": "none"
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "head_rev",
+        "since_rev",
+        "limit"
+      ],
+      "properties": {
+        "head_rev": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "since_rev": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            }
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "commits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commit",
+          "parent",
+          "subject",
+          "skipped",
+          "check"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "parent": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "skipped": {
+            "enum": [
+              null,
+              "no_base_tests_changed",
+              "tests_only"
+            ]
+          },
+          "check": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "countergreen-check.schema.json"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commits",
+        "replayed",
+        "skipped",
+        "false_green_candidates",
+        "inconclusive"
+      ],
+      "properties": {
+        "commits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replayed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "false_green_candidates": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inconclusive": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

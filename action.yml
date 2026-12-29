@@ -1,23 +1,23 @@
 name: Countergreen Free advisory
-description: Read a checked-out Git diff and optionally triage a supplied mutation report.
+description: Run the base branch's tests against a pull request's code and report possible false greens, read-only.
 inputs:
   mode:
-    description: 'Action mode: "advisory" (default, cg intake/triage) or "verifier" (zero-binary MIT verifier on a witness JSON file).'
-    default: 'advisory'
+    description: 'Action mode: "check" (default, BASE tests on HEAD code), "advisory" (cg intake/triage, runs no repository code) or "verifier" (zero-binary MIT verifier on a witness JSON file).'
+    default: 'check'
   witness:
     description: Workspace-relative path to a Countergreen witness/record JSON file (required when mode is verifier).
     default: ''
   version:
-    description: Countergreen Free release version without the v prefix (required in advisory mode).
-    default: ''
+    description: Countergreen Free release version without the v prefix. Published releases pin their own version here.
+    default: '0.5.0'
   repository:
     description: Public GitHub release repository in owner/name form.
     default: 'rad-ox/countergreen'
   sha256:
-    description: Independently pinned SHA-256 of the Linux x86_64 release tarball (required in advisory mode).
-    default: ''
+    description: Pinned SHA-256 of the Linux x86_64 release tarball. Published releases pin their own digest here.
+    default: '1fba943329c0f4e797c8d22d7f2e48d583338afc12eb764b6daa287f2c94f6c0'
   base-ref:
-    description: Base commit ref; defaults to the pull request base SHA or HEAD~1.
+    description: Base commit ref; defaults to the merge commit's first parent (check mode), the pull request base SHA, or HEAD~1.
     default: ''
   head-ref:
     description: Head commit ref.
@@ -35,7 +35,7 @@ inputs:
     description: One of stryker, pit, mutmut, or cargo-mutants.
     default: ''
   sandbox-profile:
-    description: Leave empty; this action does not perform sandboxed replay.
+    description: In check mode, hermetic or local_trusted (default is the strongest available). Leave empty otherwise.
     default: ''
   byo-cg-path:
     description: Optional absolute, non-symlink path to a trusted preinstalled Free binary.
@@ -56,8 +56,14 @@ outputs:
   advisory-only:
     description: Always true on success; no owner decision is made.
     value: ${{ steps.advisory.outputs.advisory-only }}
+  check-verdict:
+    description: Combined countergreen.check/1 verdict in check mode, such as base_tests_pass or base_tests_fail.
+    value: ${{ steps.advisory.outputs.check-verdict }}
+  false-green-candidate:
+    description: True in check mode when BASE tests fail on HEAD while HEAD's own suite passes.
+    value: ${{ steps.advisory.outputs.false-green-candidate }}
   verified:
-    description: True when mode=verifier passes independent MIT verification.
+    description: True when mode=verifier or mode=check evidence passes independent MIT verification.
     value: ${{ steps.advisory.outputs.verified }}
 runs:
   using: composite
@@ -91,7 +97,8 @@ runs:
           die 'pull_request_target is refused; use pull_request with read-only permissions.'
         [[ $CG_PROFILE != untrusted_pr ]] ||
           die 'untrusted_pr requires Enterprise OCI on a qualified runner and is never run in the Free Action.'
-        [[ -z $CG_PROFILE ]] || die 'Leave sandbox-profile empty; the Free Action does not run replay.'
+        [[ -z $CG_PROFILE || ( $CG_MODE == check && $CG_PROFILE =~ ^(hermetic|local_trusted)$ ) ]] ||
+          die 'Leave sandbox-profile empty, or use hermetic or local_trusted in check mode.'
         unset GITHUB_TOKEN GH_TOKEN INPUT_GITHUB_TOKEN
         export LC_ALL=C
         umask 077
@@ -100,8 +107,10 @@ runs:
           [[ -n $1 && $1 != /* && $1 != -* && $1 != *\\* &&
              ! $1 =~ [[:cntrl:]] && ! /$1/ =~ (//|/\.\.?/) ]]
         }
-        [[ $CG_MODE == advisory || $CG_MODE == verifier ]] ||
-          die 'mode must be advisory or verifier.'
+        [[ $CG_MODE == check || $CG_MODE == advisory || $CG_MODE == verifier ]] ||
+          die 'mode must be check, advisory or verifier.'
+        [[ $CG_MODE != check || -z $CG_REPORT$CG_FORMAT$CG_SCOPE ]] ||
+          die 'scope and triage inputs require mode: advisory.'
         [[ $CG_WRITE_SUMMARY == true || $CG_WRITE_SUMMARY == false ]] ||
           die 'write-summary must be true or false.'
 
@@ -172,7 +181,7 @@ runs:
         pre='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][A-Za-z0-9-]*)'
         build='[A-Za-z0-9-]+'
         semver="^${number}\.${number}\.${number}(-${pre}(\.${pre})*)?(\+${build}(\.${build})*)?$"
-        [[ $CG_VERSION =~ $semver ]] || die 'version must be a pinned semantic version such as 0.2.4.'
+        [[ $CG_VERSION =~ $semver ]] || die 'version must be a pinned semantic version such as 0.2.4; only published release tags carry a default.'
         [[ $CG_REPOSITORY =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ &&
            ! $CG_REPOSITORY =~ (^|/)\.\.?(/|$) ]] || die 'repository must be a valid owner/name.'
         [[ $CG_SHA256 =~ ^[0-9A-Fa-f]{64}$ ]] || die 'sha256 must be the pinned 64-hex tarball SHA-256.'
@@ -209,6 +218,15 @@ runs:
         }
         [[ $(git_ro rev-parse --show-toplevel) == "$PWD" ]] ||
           die 'Check out the repository at the workspace root before running this action.'
+        if [[ $CG_MODE == check && -z $CG_BASE ]]; then
+          # A pull request merge commit already names its up-to-date base as the first parent.
+          if git_ro rev-parse --verify --end-of-options "${CG_HEAD}^2^{commit}" >/dev/null; then
+            base_ref="${CG_HEAD}^1"
+          elif [[ -n $CG_PR_BASE ]]; then
+            base_ref=$(git_ro merge-base --end-of-options "$CG_PR_BASE" "$CG_HEAD") ||
+              die 'Cannot find the merge base; use actions/checkout with fetch-depth: 0.'
+          fi
+        fi
         base_sha=$(git_ro rev-parse --verify --end-of-options "${base_ref}^{commit}") ||
           die 'Cannot resolve base-ref locally; check the ref and checkout fetch-depth.'
         head_sha=$(git_ro rev-parse --verify --end-of-options "${CG_HEAD}^{commit}") ||
@@ -350,6 +368,77 @@ runs:
             sys.exit(2)
         PY
         ) || die 'Doctor did not return valid Free edition and hermetic qualification status.'
+        if [[ $CG_MODE == check ]]; then
+          # Repository tests run here, as in any CI test job: no tokens or runner command files.
+          forward=()
+          for name in JAVA_HOME GOROOT GOMODCACHE GOCACHE CARGO_HOME RUSTUP_HOME GRADLE_USER_HOME; do
+            [[ -z ${!name:-} ]] || forward+=("$name=${!name}")
+          done
+          check=(check --repo-root "$PWD" --base-ref "$base_sha" --head-ref "$head_sha" --json)
+          [[ -z $CG_PROFILE ]] || check+=(--sandbox-profile "$CG_PROFILE")
+          code=0
+          env -i "PATH=$PATH" LC_ALL=C "HOME=${HOME:-$tmp/home}" "TMPDIR=$tmp" "XDG_RUNTIME_DIR=$tmp/runtime" \
+            GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 \
+            GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 ${forward[@]+"${forward[@]}"} \
+            "$cg_bin" "${check[@]}" >"$tmp/check.json" 2>"$tmp/cg.stderr" || code=$?
+          [[ $code -le 2 && -s $tmp/check.json ]] ||
+            die 'cg check could not run; no supported test runner may be configured at the workspace root.'
+          python3 -I -B - "$tmp/check.json" "${CG_ACTION_PATH:?}/verifier/cg_verify.py" \
+            "$output" "$summary" "$doctor_json" <<'PY' || die 'cg check evidence failed independent MIT verification.'
+        import json
+        import subprocess
+        import sys
+
+        path, verifier, output, summary, doctor = sys.argv[1:]
+        proc = subprocess.run([sys.executable, "-I", "-B", verifier, path, "--json"], capture_output=True, text=True)
+        with open(path, encoding="utf-8") as stream:
+            doc = json.load(stream)
+        if proc.returncode or doc.get("schema") != "countergreen.check/1":
+            sys.exit(1)
+        verdict, green = doc["verdict"], doc["false_green_candidate"]
+
+        def plain(text):
+            return "".join(c if c.isprintable() else " " for c in str(text))[:500]
+
+        def escape(text, *, prop=False):
+            text = plain(text).replace("%", "%25")
+            return text.replace(":", "%3A").replace(",", "%2C") if prop else text
+
+        lines = []
+        for run in doc["runs"]:
+            sandbox, tests = run["sandbox"], run["base_tests"]
+            lines.append(f"{run['runner']} ({sandbox['profile']}): {run['verdict']}")
+            lines += [f"  failing: {name}" for name in run["failing_test_ids"][:20]]
+            lines += [f"  BASE test edited or deleted: {name}" for name in tests["restored"][:20]]
+            lines += [f"  error: {error}" for error in run["errors"][:3]]
+            if run["verdict"] == "base_tests_fail":
+                where = f"file={escape(tests['restored'][0], prop=True)}," if tests["restored"] else ""
+                title = "Possible false green" if run["false_green_candidate"] else "BASE tests fail on HEAD"
+                names = ", ".join(run["failing_test_ids"][:5])
+                print(f"::warning {where}title=Countergreen%3A {title}::"
+                      + escape(f"BASE tests that pass on BASE fail on this code: {names}. "
+                               "Intended contract change, or hidden regression? owner_decision: null"))
+        if verdict in ("inconclusive", "base_tests_incompatible"):
+            print(f"::notice title=Countergreen%3A {verdict}::No regression claim is made; see the job summary.")
+        if summary:
+            headline = {
+                "base_tests_pass": "BASE tests still pass on this code",
+                "preexisting_failure": "The same tests already fail on BASE",
+                "inconclusive": "Inconclusive",
+                "base_tests_incompatible": "BASE tests no longer load on this code",
+                "base_tests_fail": "Possible false green" if green else "BASE tests fail on this code",
+            }[verdict]
+            with open(summary, "a", encoding="utf-8") as stream:
+                stream.write(f"## Countergreen check: {headline}\n\nAdvisory Only · owner_decision: null\n\n")
+                # Indent every line so repository text cannot become Markdown or HTML.
+                stream.write("".join(f"    {plain(line)}\n" for line in lines) + "\n")
+        if output:
+            with open(output, "a", encoding="utf-8") as stream:
+                stream.write(f"doctor-json={doctor}\nadvisory-only=true\nverified=true\ncheck-verdict={verdict}\n"
+                             f"false-green-candidate={str(green).lower()}\n")
+        PY
+          exit 0
+        fi
         intake=(intake --repo-root "$PWD" --base-ref "$base_sha" --head-ref "$head_sha"
                 --max-spans "$CG_MAX_SPANS" --as md)
         [[ -z $CG_SCOPE ]] || intake+=(--scope "$CG_SCOPE")

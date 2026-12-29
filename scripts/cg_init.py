@@ -29,75 +29,98 @@ def _find_line(path: Path, pattern: str) -> int:
     return 1
 
 
+MAVEN_NOTE = ('hermetic runs are offline: mount the dependency cache read-only with --mount-ro '
+              '"$HOME/.m2/repository:/m2" --env-set MAVEN_ARGS=-Dmaven.repo.local=/m2')
+GRADLE_NOTE = ('hermetic runs are offline: mount the dependency cache read-only with --mount-ro '
+               '"$HOME/.gradle/caches:/gradle-ro" --env-set GRADLE_RO_DEP_CACHE=/gradle-ro')
+NODE_NOTE = ('node_modules is not part of a commit: hermetic replays need --mount-ro '
+             '"$PWD/node_modules:/repo/node_modules" (cg check and cg try copy it automatically)')
+CARGO_NOTE = "hermetic runs are offline: vendor dependencies or mount $CARGO_HOME read-only"
+# Merge one-file-per-class JUnit reports without evaluating any repository text.
+JUNIT_MERGE = ('; s=$?; { echo "<testsuites>"; find . -path "$2" -name "TEST-*.xml" -type f | LC_ALL=C sort | '
+               'while IFS= read -r f; do sed "s/^<?xml[^>]*?>//" "$f"; done; echo "</testsuites>"; } '
+               '> "$1"; exit "$s"')
+
+
+def _regular(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink()
+
+
+def _runner(repo, name, adapter, argv, manifest, pattern, note=None):
+    return {"name": name, "adapter": adapter, "argv": argv,
+            "source": f"detected from {manifest}:{_find_line(repo / manifest, pattern)}", "note": note}
+
+
+def _detect_node(repo: Path) -> dict | None:
+    try:
+        manifest = json.loads((repo / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(manifest, dict):
+        return None
+
+    def table(key):
+        return manifest[key] if isinstance(manifest.get(key), dict) else {}
+
+    script = table("scripts").get("test")
+    script = script if isinstance(script, str) else ""
+    deps = {**table("dependencies"), **table("devDependencies")}
+    words = {token.rsplit("/", 1)[-1] for token in re.split(r'[\s&;|"]+', script)}
+    uses_node = "node" in script and "--test" in script
+    named = "vitest" in words or "jest" in words or uses_node
+    if "vitest" in words or (not named and "vitest" in deps):
+        return _runner(repo, "vitest", "vitest_json", ["npx", "--no-install", "vitest", "run"],
+                       "package.json", "vitest", NODE_NOTE)
+    if "jest" in words or (not named and ("jest" in manifest or "jest" in deps)):
+        return _runner(repo, "jest", "vitest_json",
+                       ["npx", "--no-install", "jest", "--json", "--outputFile={report}"],
+                       "package.json", "jest", NODE_NOTE)
+    if uses_node or not script or "no test specified" in script:
+        return _runner(repo, "node-test", "pytest_junit",
+                       ["node", "--test", "--test-reporter=junit", "--test-reporter-destination={report}"],
+                       "package.json", r'"test"|"scripts"')
+    return None  # Unrecognized runner (mocha, ava, ...): needs an explicit command and adapter.
+
+
 def _detect_ecosystems(repo: Path) -> list[dict]:
     found = []
-    # 1. Python (pyproject.toml / pytest.ini)
-    pyproj = repo / "pyproject.toml"
-    if pyproj.is_file() and not pyproj.is_symlink():
-        ln = _find_line(pyproj, r"pytest|\[tool\.pytest|\[project\]")
-        found.append({
-            "name": "pytest",
-            "adapter": "pytest_junit",
-            "argv": ["pytest", "-q"],
-            "source": f"detected from pyproject.toml:{ln}",
-        })
-    elif (repo / "pytest.ini").is_file() and not (repo / "pytest.ini").is_symlink():
-        found.append({
-            "name": "pytest",
-            "adapter": "pytest_junit",
-            "argv": ["pytest", "-q"],
-            "source": "detected from pytest.ini:1",
-        })
-    # 2. Node / Vitest / node:test (package.json)
-    pkg = repo / "package.json"
-    if pkg.is_file() and not pkg.is_symlink():
-        text = pkg.read_text(encoding="utf-8", errors="replace")
-        if "vitest" in text:
-            ln = _find_line(pkg, r"vitest")
-            found.append({
-                "name": "vitest",
-                "adapter": "vitest_json",
-                "argv": ["npx", "--no-install", "vitest", "run"],
-                "source": f"detected from package.json:{ln}",
-            })
-        else:
-            ln = _find_line(pkg, r'"test"\s*:|"scripts"')
-            found.append({
-                "name": "node-tap",
-                "adapter": "tap",
-                "argv": ["python3", "-B", "scripts/reporters/node_test_tap.py", "--", "node", "--test"],
-                "source": f"detected from package.json:{ln}",
-            })
-    # 3. Go (go.mod)
-    gomod = repo / "go.mod"
-    if gomod.is_file() and not gomod.is_symlink():
-        ln = _find_line(gomod, r"^module\s+")
-        found.append({
-            "name": "go-test",
-            "adapter": "go_json",
-            "argv": ["go", "test", "-json", "./..."],
-            "source": f"detected from go.mod:{ln}",
-        })
-    # 4. Rust (Cargo.toml)
-    cargo = repo / "Cargo.toml"
-    if cargo.is_file() and not cargo.is_symlink():
-        ln = _find_line(cargo, r"^\[package\]|^\[workspace\]")
-        found.append({
-            "name": "cargo-tap",
-            "adapter": "tap",
-            "argv": ["python3", "-B", "scripts/reporters/cargo_tap.py", "--", "cargo", "test"],
-            "source": f"detected from Cargo.toml:{ln}",
-        })
-    # 5. V (v.mod)
-    vmod = repo / "v.mod"
-    if vmod.is_file() and not vmod.is_symlink():
-        ln = _find_line(vmod, r"Module\s*\{")
-        found.append({
-            "name": "v-tap",
-            "adapter": "tap",
-            "argv": ["python3", "-B", "scripts/reporters/v_test_tap.py", "--", "v", "-gc", "none", "test", "."],
-            "source": f"detected from v.mod:{ln}",
-        })
+    # 1. Python
+    for name in ("pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini", "setup.py", "conftest.py"):
+        path = repo / name
+        if not _regular(path) or (name in ("setup.cfg", "tox.ini") and
+                                  "pytest" not in path.read_text(encoding="utf-8", errors="replace")):
+            continue
+        found.append(_runner(repo, "pytest", "pytest_junit", ["pytest", "-q"], name, r"pytest|\[project\]"))
+        break
+    # 2. Vitest / Jest / node:test
+    if _regular(repo / "package.json"):
+        node = _detect_node(repo)
+        if node:
+            found.append(node)
+    # 3. Go
+    if _regular(repo / "go.mod"):
+        found.append(_runner(repo, "go-test", "go_json", ["go", "test", "-json", "./..."], "go.mod", "module "))
+    # 4. Rust and V through their native adapters
+    if _regular(repo / "Cargo.toml"):
+        found.append(_runner(repo, "cargo", "cargo", ["cargo", "test"], "Cargo.toml",
+                             r"\[package\]|\[workspace\]", CARGO_NOTE))
+    if _regular(repo / "v.mod"):
+        found.append(_runner(repo, "v-test", "v_test", ["v", "-gc", "none", "test", "."], "v.mod", "Module"))
+    # 5. Maven / Gradle (JUnit XML)
+    if _regular(repo / "pom.xml"):
+        tool = "./mvnw" if _regular(repo / "mvnw") else "mvn"
+        found.append(_runner(repo, "maven", "pytest_junit",
+                             ["sh", "-c", f"{tool} -B -o test{JUNIT_MERGE}", "sh", "{report}",
+                              "*/surefire-reports/*"], "pom.xml", "<artifactId>|<project", MAVEN_NOTE))
+    else:
+        for name in ("build.gradle.kts", "build.gradle", "settings.gradle.kts", "settings.gradle"):
+            if _regular(repo / name):
+                tool = "./gradlew" if _regular(repo / "gradlew") else "gradle"
+                found.append(_runner(
+                    repo, "gradle", "pytest_junit",
+                    ["sh", "-c", f"{tool} --offline --no-daemon --continue cleanTest test{JUNIT_MERGE}", "sh",
+                     "{report}", "*/test-results/*"], name, "plugins|include", GRADLE_NOTE))
+                break
     # 6. GitHub Actions workflow test hints
     wf_dir = repo / ".github" / "workflows"
     wf_hints = []

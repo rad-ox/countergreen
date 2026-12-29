@@ -34,7 +34,7 @@ Every recruited repository runs strictly under the boundaries in [`S4-PILOT-PROT
 
 Participating maintainers of public OSI-licensed repositories are eligible for a complimentary **Countergreen Enterprise** license under Part III, Section 2 of [`LICENSE-BINARY`](../../LICENSE-BINARY) (see [`EDITIONS.md`](../../EDITIONS.md)):
 
-- **Included capabilities:** `cg-pro` (`batch`, `minimize`, `blind` dual-compartment BASE review) and `cg-enterprise` (`untrusted_pr` rootless OCI isolation with explicit resource ceilings, plus `attest` OpenSSH-signed evidence attestations and signed policy/runner bundles verifiable offline by Free `cg verify`).
+- **Included capabilities:** `cg-pro` (`batch`, `blind` dual-compartment BASE review) and `cg-enterprise` (`untrusted_pr` rootless OCI isolation with explicit resource ceilings, plus `attest` OpenSSH-signed evidence attestations and signed policy/runner bundles verifiable offline by Free `cg verify`).
 - **How to request:** Open a GitHub Issue at [`rad-ox/countergreen/issues/new`](https://github.com/rad-ox/countergreen/issues/new) titled `[OSS Grant] <owner/repo>` with the public repository URL and OSI license identifier.
 - **Grant boundaries:** Issued per named public OSI-licensed repository (not private repos or internal commercial workloads); binaries must not be committed, publicly mirrored, or uploaded as downloadable CI artifacts; provided "AS IS" without commercial SLA obligations.
 
@@ -104,7 +104,7 @@ Keep outreach short, factual, and strictly opt-in. Never post unsolicited commen
 > - **Zero bot noise / zero repo writes:** no PR comments, no required check, no `pull_request_target`, no `.drift/`, `owner_decision: null`.
 > - **5-minute setup:** SHA-256 verified Free binary (`./install.sh`) or manual read-only `workflow_dispatch` workflow.
 > - **Low maintainer effort:** for each offered review card (target ≤ 5 min/PR), just reply with one label (`accepted_test`, `confirmed_defect`, `intended_behavior`, or `rejected`) and approximate review minutes.
-> - **Complimentary Enterprise OSS Grant:** participating public OSI-licensed repos receive a free Countergreen Enterprise license (rootless OCI `untrusted_pr` isolation, parallel batch/minimize/blind BASE review, and OpenSSH-signed attestations — see `LICENSE-BINARY` Part III §2).
+> - **Complimentary Enterprise OSS Grant:** participating public OSI-licensed repos receive a free Countergreen Enterprise license (rootless OCI `untrusted_pr` isolation, parallel batch/blind BASE review, and OpenSSH-signed attestations — see `LICENSE-BINARY` Part III §2).
 >
 > Happy to send the 5-minute quickstart if you'd like to try it; zero pressure either way.
 

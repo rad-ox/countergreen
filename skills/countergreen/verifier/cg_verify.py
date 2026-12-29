@@ -17,6 +17,13 @@ RECORD = "countergreen.record/1"
 WITNESS_V2 = "countergreen.witness/2"
 SHRINK_V1 = "countergreen.shrink/1"
 HANDOFF_V1 = "countergreen.handoff/1"
+CHECK_V1 = "countergreen.check/1"
+HISTORY_V1 = "countergreen.history/1"
+CHECK_OUTCOMES = ("PASS", "ASSERT_FAIL", "EXCEPTION_FAIL", "ERROR", "TIMEOUT", "SKIP", "ZERO_TESTS",
+                  "INVENTORY_MISMATCH", "FLAKY")
+# Least to most urgent: a combined verdict reports the most urgent run.
+CHECK_VERDICTS = ("base_tests_pass", "preexisting_failure", "inconclusive", "base_tests_incompatible",
+                  "base_tests_fail")
 STUB_LANGUAGES = frozenset(("python_pytest", "python_unittest", "js_ts", "rust_cargo", "java_junit", "go_test"))
 CONTRACT_ID_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
 PROFILE_RE = re.compile(r"[a-z0-9][a-z0-9_-]*@[0-9]+")
@@ -1333,6 +1340,174 @@ def verify_handoff_v1(value, errors):
     }
 
 
+def _closed_object(parent, key, path, allowed, errors):
+    value = parent.get(key)
+    if type(value) is not dict:
+        errors.append(f"{path}.{key}: expected object")
+        return {}
+    return value if _check_closed_keys(value, f"{path}.{key}", allowed, errors) else {}
+
+
+def _string_list(parent, key, path, errors):
+    value = parent.get(key)
+    if type(value) is list and all(type(item) is str for item in value):
+        return value
+    errors.append(f"{path}.{key}: expected array of strings")
+    return []
+
+
+def _authority(value, path, errors):
+    if value.get("owner_decision") is not None:
+        errors.append(f"{path}.owner_decision: expected NoneType")
+    if value.get("action_authority") != "none":
+        errors.append(f'{path}.action_authority: expected "none"')
+
+
+def _items(value):
+    return value if type(value) is list else []
+
+
+def _check_phase(phases, key, path, errors):
+    if phases.get(key) is None:
+        return None
+    phase = _closed_object(phases, key, path, ("outcome", "attempts", "executed", "detail", "failed"), errors)
+    if not phase:
+        return None
+    outcome = phase["outcome"]
+    if type(outcome) is not str or outcome not in CHECK_OUTCOMES:
+        errors.append(f"{path}.{key}.outcome: invalid outcome")
+    failed = []
+    for i, item in enumerate(_items(phase["failed"])):
+        row = item if type(item) is dict else {}
+        _check_closed_keys(row, f"{path}.{key}.failed[{i}]", ("test_id", "kind", "signature"), errors)
+        test_id = row.get("test_id") if type(row.get("test_id")) is str else ""
+        if test_id not in failed:
+            failed.append(test_id)
+    return outcome, failed
+
+
+def derive_check(tests_changed, on_head, head_suite, on_base):
+    """Return (verdict, failing IDs, false-green candidate) from observed BASE-test phases."""
+    fails = ("ASSERT_FAIL", "EXCEPTION_FAIL")
+    if on_head is None:
+        return "inconclusive", [], False
+    if on_head[0] == "PASS":
+        return "base_tests_pass", [], False
+    if on_base is None:
+        return "inconclusive", [], False
+    if on_head[0] == "ERROR" and on_base[0] == "PASS":
+        return "base_tests_incompatible", [], False
+    if on_head[0] not in fails or on_base[0] not in ("PASS", *fails):
+        return "inconclusive", [], False
+    failing = [test_id for test_id in on_head[1] if test_id not in on_base[1]]
+    if on_base[0] != "PASS" and not failing:
+        return "preexisting_failure", [], False
+    green = head_suite is not None and head_suite[0] == "PASS"
+    return "base_tests_fail", failing, tests_changed and green
+
+
+def _verify_check_run(run, path, errors):
+    rejected = ("inconclusive", [], False)
+    if type(run) is not dict:
+        errors.append(f"{path}: expected object")
+        return rejected
+    if not _check_closed_keys(run, path, (
+            "runner", "adapter", "argv", "source", "sandbox", "base_tests", "phases", "verdict",
+            "failing_test_ids", "false_green_candidate", "errors"), errors):
+        return rejected
+    base_tests = _closed_object(run, "base_tests", path, ("restored", "dropped"), errors)
+    phases = _closed_object(run, "phases", path,
+                            ("base_tests_on_head", "head_tests_on_head", "base_tests_on_base"), errors)
+    isolation = _closed_object(run, "sandbox", path, (
+        "profile", "backend", "network_denied", "cleanup_verified", "reason"), errors)
+    if not (base_tests and phases and isolation):
+        return rejected
+    changed = bool(_string_list(base_tests, "restored", f"{path}.base_tests", errors)
+                   + _string_list(base_tests, "dropped", f"{path}.base_tests", errors))
+    recorded = _string_list(run, "errors", path, errors)
+    observed = [_check_phase(phases, key, f"{path}.phases", errors)
+                for key in ("base_tests_on_head", "head_tests_on_head", "base_tests_on_base")]
+    expected = rejected if recorded or isolation["cleanup_verified"] is not True else derive_check(changed, *observed)
+    if run["verdict"] != expected[0]:
+        errors.append(f"{path}.verdict mismatch: expected {expected[0]}")
+    if _string_list(run, "failing_test_ids", path, errors) != expected[1]:
+        errors.append(f"{path}.failing_test_ids mismatch")
+    if run["false_green_candidate"] is not expected[2]:
+        errors.append(f"{path}.false_green_candidate mismatch")
+    return expected
+
+
+def _verify_check(value, path, errors):
+    rejected = ("inconclusive", False)
+    if type(value) is not dict:
+        errors.append(f"{path}: expected object")
+        return rejected
+    if not _check_closed_keys(value, path, ("schema", "owner_decision", "action_authority", "subject", "runs",
+                                            "verdict", "false_green_candidate"), errors):
+        return rejected
+    if value["schema"] != CHECK_V1:
+        errors.append(f"{path}.schema: expected {CHECK_V1}")
+    _authority(value, path, errors)
+    subject = _closed_object(value, "subject", path,
+                             ("base_rev", "base_source", "head_rev", "from_working_tree"), errors)
+    base = subject.get("base_rev")
+    if subject and not (type(base) is str and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base)):
+        errors.append(f"{path}.subject.base_rev: expected a full commit ID")
+    if not _items(value["runs"]):
+        errors.append(f"{path}.runs: expected at least one run")
+    derived = [_verify_check_run(run, f"{path}.runs[{i}]", errors) for i, run in enumerate(_items(value["runs"]))]
+    verdict = max((row[0] for row in derived), key=CHECK_VERDICTS.index, default=CHECK_VERDICTS[0])
+    green = any(row[2] for row in derived)
+    if value["verdict"] != verdict:
+        errors.append(f"{path}.verdict mismatch: expected {verdict}")
+    if value["false_green_candidate"] is not green:
+        errors.append(f"{path}.false_green_candidate mismatch")
+    return verdict, green
+
+
+def verify_check_v1(value, errors):
+    verdict, green = _verify_check(value, "$", errors)
+    return {} if errors else {"verdict": verdict, "false_green_candidate": str(green).lower()}
+
+
+def verify_history_v1(value, errors):
+    if not _check_closed_keys(value, "$", ("schema", "owner_decision", "action_authority", "subject", "commits",
+                                           "summary"), errors):
+        return {}
+    _authority(value, "$", errors)
+    keys = ("commits", "replayed", "skipped", "false_green_candidates", "inconclusive")
+    summary = _closed_object(value, "summary", "$", keys, errors)
+    counts = dict.fromkeys(keys, 0)
+    for i, item in enumerate(_items(value["commits"])):
+        path = f"$.commits[{i}]"
+        row = item if type(item) is dict else {}
+        if not _check_closed_keys(row, path, ("commit", "parent", "subject", "skipped", "check"), errors):
+            continue
+        counts["commits"] += 1
+        if row["check"] is None:
+            counts["skipped"] += 1
+            if row["skipped"] not in ("no_base_tests_changed", "tests_only"):
+                errors.append(f"{path}.skipped: invalid reason")
+            continue
+        if row["skipped"] is not None:
+            errors.append(f"{path}.skipped: expected NoneType")
+        counts["replayed"] += 1
+        nested = row["check"].get("subject") if type(row["check"]) is dict else None
+        nested = nested if type(nested) is dict else {}
+        if nested.get("base_rev") != row["parent"] or nested.get("head_rev") != row["commit"]:
+            errors.append(f"{path}.check.subject does not match the commit")
+        verdict, green = _verify_check(row["check"], f"{path}.check", errors)
+        if green:
+            counts["false_green_candidates"] += 1
+        elif verdict in ("inconclusive", "base_tests_incompatible"):
+            counts["inconclusive"] += 1
+    for key in keys:
+        if type(summary.get(key)) is bool or summary.get(key) != counts[key]:
+            errors.append(f"$.summary.{key} mismatch")
+    return {} if errors else {"false_green_candidates": str(counts["false_green_candidates"]),
+                              "replayed": str(counts["replayed"])}
+
+
 def verify(value, *, blob=None, bundle_dir=None, review=None):
     schema = value.get("schema") if isinstance(value, dict) else None
     errors = []
@@ -1348,6 +1523,10 @@ def verify(value, *, blob=None, bundle_dir=None, review=None):
             derived = verify_shrink_v1(value, errors)
         elif schema == HANDOFF_V1:
             derived = verify_handoff_v1(value, errors)
+        elif schema == CHECK_V1:
+            derived = verify_check_v1(value, errors)
+        elif schema == HISTORY_V1:
+            derived = verify_history_v1(value, errors)
         elif schema == WITNESS_V2:
             errors = shape_errors(value, WITNESS_V2_SHAPE)
             derived = verify_witness_v2(value, errors, blob=blob, bundle_dir=bundle_dir, review=review) if not errors else {}

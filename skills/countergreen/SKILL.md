@@ -17,7 +17,7 @@ description: >-
 
 ### 1. Intake
 
-Pin refs/suite/isolation (`cg init`/`--profile starter`), run `cg intake --repo-root "$REPO" --base-ref "$BASE" --head-ref "$HEAD" --as md`, diff stat, and `head` suite (skip if green CI). Red/unsafe → `safely_aborted`. Bounded sibling-only triage: [Siblings](references/sibling-triage.md) (`partial` exit).
+Pin refs/suite/isolation (`cg init`/`--profile starter`), run `cg intake --repo-root "$REPO" --base-ref "$BASE" --head-ref "$HEAD" --as md`, diff stat, and `head` suite (skip if green CI). `cg check --json`: BASE tests on HEAD (lead only). Red/unsafe → `safely_aborted`. Bounded sibling-only triage: [Siblings](references/sibling-triage.md) (`partial` exit).
 
 ### 2. BYO Triage
 
@@ -52,7 +52,7 @@ python3 -B "$SKILL/scripts/review_replay.py" --cg-bin "$CG" --repo-root "$REPO" 
 ```
 
 Adapters: `pytest_junit`, `vitest_json`, `go_json`, `tap`, `cargo`, `cargo-nextest`, `v_test`. Kinds: `spec`, `doc`, `reference_impl`, `fixture`, `metamorphic`, `owner_question`, `characterization`. Flags: `--no-require-base-attribution` / `--skip-base-candidate`; follow JSON `next`.
-Free: `cg shrink` (1-minimal, `<= 32`); `cg handoff --owner-accepted` (DRIFT `0.3` draft+stub outside `.drift/`, no `[approval]`).
+`cg try <test> --because <path:line>`. Free: `cg shrink` (1-minimal); `cg handoff --owner-accepted` (DRIFT `0.3` draft+stub outside `.drift/`, no `[approval]`).
 
 ### 5. Output
 

@@ -27,14 +27,28 @@
 
 ## 5-Second Demo
 
-Install the precompiled Free `cg` binary (SHA-256 verified, no compiler required) and run the offline false-green demo:
+Install the precompiled Free `cg` binary (SHA-256 verified, no compiler required), then run it with no arguments inside your repository:
 
 ```sh
 ./install.sh
-python3 -B scripts/cg_demo.py
+cd your-repo && cg
 ```
 
-The demo refactors `apply_discount` so ordinary tests stay **green (`2/2 PASS`)**, while Countergreen exposes the missed `rate=0` bug against the unchanged pricing doc and leaves your checkout untouched.
+`cg` runs the tests from your base branch against your current code, in private copies. If a test was edited to match a regression, the old version fails while your own suite stays green:
+
+```text
+pytest · detected from pyproject.toml:1 · local_trusted
+  POSSIBLE FALSE GREEN: BASE tests fail on HEAD, yet HEAD's own suite passes.
+  Failing: tests.test_price::test_zero
+  Observed: assert 90.0 == 100
+  BASE tests this diff edits or deletes: tests/test_price.py
+
+Owner question: is this an intended contract change, or a regression hidden by the edited tests?
+```
+
+No repository at hand? `python3 -B scripts/cg_demo.py` runs an offline demo.
+
+That demo refactors `apply_discount` so ordinary tests stay **green (`2/2 PASS`)**, while Countergreen exposes the missed `rate=0` bug against the unchanged pricing doc and leaves your checkout untouched.
 
 ---
 
@@ -76,11 +90,18 @@ No configuration files are required — start with [`SKILL.md`](skills/countergr
 npx skills add rad-ox/countergreen
 cg doctor --json
 
-# 2. Orient on any green base..head diff (zero config required)
+# 2. Did this diff hide a regression by editing tests? (pytest, Vitest, Jest, node:test, Go, Cargo, V, Maven, Gradle)
+cg                                                     # same as: cg check
+cg history --limit 50                                  # how often did it happen before?
+
+# 3. Try one test of your own, justified by one line that already exists on BASE
+cg try tests/test_new.py --because docs/pricing.md:12  # prints a verified review card
+
+# 4. Orient on any green base..head diff (zero config required)
 cg intake --repo-root "$REPO" \
   --base-ref "$BASE" --head-ref "$HEAD" --as md
 
-# 3. Replay one candidate against an unchanged BASE oracle
+# 5. Full control: replay one candidate against an unchanged BASE oracle
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 cat <<'EOF' > "$TMP/test_candidate.py"
 # minimal distinguishing assertion
@@ -102,35 +123,47 @@ python3 -B scripts/review_replay.py --cg-bin cg \
 
 | Edition | Command | Purpose |
 |---|---|---|
+| Free | `cg` / `cg check` | Run BASE's tests on HEAD's code in private copies (`countergreen.check/1`). Exit `0` no regression, `1` BASE tests fail on HEAD, `2` inconclusive. |
+| Free | `cg try <test> --because <path:line>` | Replay one test file on HEAD and BASE; emits `countergreen.witness/2` and a review card. |
+| Free | `cg history` | Backtest past first-parent commits for false-green candidates (`countergreen.history/1`). |
 | Free | `cg intake` | Deterministic pre-hypothesis brief (`--as md` or `--as json`) with unchanged BASE quotes. |
 | Free | `cg replay` | Isolated replay (`pytest_junit`, `vitest_json`, `go_json`, `tap`, `cargo`, `cargo-nextest`) emitting `countergreen.witness/2` + `--dir` bundle. |
-| Free | `cg shrink` | Deterministic 1-witness shrinking (`<= 32` attempts) with an explicit 1-minimal domain certificate or `budget_exhausted` (never claims a global minimum). |
+| Free | `cg shrink` | Deterministic 1-witness shrinking (`--max-attempts`, default 32, no cap) with an explicit 1-minimal domain certificate or `budget_exhausted` (never claims a global minimum). |
+| Free | `cg minimize` | Multi-pass minimization, deep additions budget, and `--hunk-map` probing. |
 | Free | `cg handoff` | Transform an owner-accepted verified witness (`--owner-accepted`) into an unapproved DRIFT `0.3` draft `.toml`, language-matched test stub, and `countergreen.handoff/1` manifest outside `.drift/`. |
 | Free | `cg verify` | Offline verification (`--json` or 3-line Markdown review card), `countergreen.shrink/1` certificates, `countergreen.handoff/1` manifests, and signed policy verification. |
 | Free | `cg triage` | Provenance-checked mutation report triage (`stryker`, `pit`, `mutmut`, `cargo-mutants`). |
 | Free | `cg budget` | Additions-only test selection under a budget (never recommends deleting tests). |
 | Free | `cg doctor` | Inspect edition, `bwrap` isolation, and policy provenance. |
-| Pro | `cg-pro batch / minimize / blind` | Parallel witness batches, multi-pass minimization / deep budget / `--hunk-map`, and dual-compartment blind BASE review. |
+| Pro | `cg-pro batch / blind` | Parallel witness batches and dual-compartment blind BASE review. |
 | Enterprise | `cg-enterprise attest` | OpenSSH evidence attestations and signed policy/runner bundles. |
 
 ### Helper Scripts &amp; Starter Profiles
 
 - **Drivers:** [`cg_demo.py`](scripts/cg_demo.py) · [`review_replay.py`](scripts/review_replay.py) · [`worktree_snapshot.py`](scripts/worktree_snapshot.py) · [`cg_rust_scope.py`](scripts/cg_rust_scope.py) · [`export_evidence.py`](scripts/export_evidence.py) · [`replay_witness.py`](scripts/replay_witness.py) · [`stryker_triage.py`](scripts/stryker_triage.py) · [`budget_select.py`](scripts/budget_select.py)
 - **Hermetic profiles:** [`pytest`](examples/runners/pytest-hermetic.toml) · [`vitest`](examples/runners/vitest-hermetic.toml) · [`go`](examples/runners/go-hermetic.toml) · [`cargo`](examples/runners/cargo-hermetic.toml) · [`node-test`](examples/runners/node-test-hermetic.toml) · [`v`](examples/runners/v-hermetic.toml) · TAP bridges ([Cargo](scripts/reporters/cargo_tap.py), [Node](scripts/reporters/node_test_tap.py), [V](scripts/reporters/v_test_tap.py))
-- **CI &amp; reference:** [Composite Action](action.yml) · [GitHub Actions Guide](docs/workflows/github-actions.md) · [Shadow CI Template](templates/workflows/countergreen-shadow.yml) · [Pilot Protocol](docs/pilot/S4-PILOT-PROTOCOL.md) · [Methods &amp; Epistemics](references/methods-and-epistemics.md) · [Record Schema](schemas/countergreen-record.schema.json) · Examples ([gap](examples/gap-witness.example.json), [policy](examples/open-policy-question.example.json)) · Optional [DRIFT handoff](references/drift-handoff.md) ([example](examples/drift-candidate-handoff.example.md))
+- **CI &amp; reference:** [Composite Action](action.yml) · [GitHub Actions Guide](docs/workflows/github-actions.md) · [Shadow CI Template](templates/workflows/countergreen-shadow.yml) · [Pilot Protocol](docs/pilot/S4-PILOT-PROTOCOL.md) · [Methods &amp; Epistemics](references/methods-and-epistemics.md) · [Record Schema](schemas/countergreen-record.schema.json) · [Check Schema](schemas/countergreen-check.schema.json) · [History Schema](schemas/countergreen-history.schema.json) · Examples ([gap](examples/gap-witness.example.json), [policy](examples/open-policy-question.example.json)) · Optional [DRIFT handoff](references/drift-handoff.md) ([example](examples/drift-candidate-handoff.example.md))
 
 </details>
 
 ---
 
-## Add to GitHub Actions (5 Lines)
+## Add to GitHub Actions (1 Line)
 
-Verify Countergreen witness artifacts with zero binary downloads (`mode: verifier`, MIT Python stdlib) — or run `mode: advisory` (`cg intake` + mutation triage) with a SHA-256-pinned Free release ([`action.yml`](action.yml), [Shadow CI Template](templates/workflows/countergreen-shadow.yml)):
+Add one step to your existing test job, after its dependencies are installed (from `v0.5.0`):
 
 ```yaml
-- uses: rad-ox/countergreen@v0.4.1 # pin the immutable release commit SHA in production
+- uses: rad-ox/countergreen@v0.5.0 # pin the immutable release commit SHA in production
+```
+
+It runs BASE's tests on the pull request's code and reports a possible false green as a warning and a job summary. It never fails the job for a finding, comments, or needs write permission; check out with `fetch-depth: 2` or more. The published action pins its own release tarball by SHA-256. See the [guide](docs/workflows/github-actions.md) for outputs, isolation, and the `advisory` mode.
+
+Or verify existing witness artifacts with zero binary downloads (MIT Python stdlib):
+
+```yaml
+- uses: rad-ox/countergreen@v0.5.0 # pin the immutable release commit SHA in production
   with:
-    mode: verifier     # zero-binary MIT verifier; or "advisory" for cg intake
+    mode: verifier
     witness: path/to/witness.json
 ```
 

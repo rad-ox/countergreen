@@ -1,0 +1,277 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "countergreen-check.schema.json",
+  "title": "Countergreen check: BASE tests on HEAD code",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "owner_decision",
+    "action_authority",
+    "subject",
+    "runs",
+    "verdict",
+    "false_green_candidate"
+  ],
+  "properties": {
+    "schema": {
+      "const": "countergreen.check/1"
+    },
+    "owner_decision": {
+      "type": "null"
+    },
+    "action_authority": {
+      "const": "none"
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base_rev",
+        "base_source",
+        "head_rev",
+        "from_working_tree"
+      ],
+      "properties": {
+        "base_rev": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "base_source": {
+          "type": "string"
+        },
+        "head_rev": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            }
+          ]
+        },
+        "from_working_tree": {
+          "type": "boolean"
+        }
+      }
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runner",
+          "adapter",
+          "argv",
+          "source",
+          "sandbox",
+          "base_tests",
+          "phases",
+          "verdict",
+          "failing_test_ids",
+          "false_green_candidate",
+          "errors"
+        ],
+        "properties": {
+          "runner": {
+            "type": "string"
+          },
+          "adapter": {
+            "type": "string"
+          },
+          "argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "source": {
+            "type": "string"
+          },
+          "sandbox": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "profile",
+              "backend",
+              "network_denied",
+              "cleanup_verified",
+              "reason"
+            ],
+            "properties": {
+              "profile": {
+                "enum": [
+                  "hermetic",
+                  "local_trusted"
+                ]
+              },
+              "backend": {
+                "type": "string"
+              },
+              "network_denied": {
+                "type": "boolean"
+              },
+              "cleanup_verified": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          },
+          "base_tests": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "restored",
+              "dropped"
+            ],
+            "properties": {
+              "restored": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "dropped": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "phases": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "base_tests_on_head",
+              "head_tests_on_head",
+              "base_tests_on_base"
+            ],
+            "properties": {
+              "base_tests_on_head": {
+                "$ref": "#/$defs/phase"
+              },
+              "head_tests_on_head": {
+                "$ref": "#/$defs/phase"
+              },
+              "base_tests_on_base": {
+                "$ref": "#/$defs/phase"
+              }
+            }
+          },
+          "verdict": {
+            "enum": [
+              "base_tests_pass",
+              "preexisting_failure",
+              "inconclusive",
+              "base_tests_incompatible",
+              "base_tests_fail"
+            ]
+          },
+          "failing_test_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "false_green_candidate": {
+            "type": "boolean"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "verdict": {
+      "enum": [
+        "base_tests_pass",
+        "preexisting_failure",
+        "inconclusive",
+        "base_tests_incompatible",
+        "base_tests_fail"
+      ]
+    },
+    "false_green_candidate": {
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "phase": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outcome",
+            "attempts",
+            "executed",
+            "detail",
+            "failed"
+          ],
+          "properties": {
+            "outcome": {
+              "enum": [
+                "PASS",
+                "ASSERT_FAIL",
+                "EXCEPTION_FAIL",
+                "ERROR",
+                "TIMEOUT",
+                "SKIP",
+                "ZERO_TESTS",
+                "INVENTORY_MISMATCH",
+                "FLAKY"
+              ]
+            },
+            "attempts": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "executed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "detail": {
+              "type": "string"
+            },
+            "failed": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "test_id",
+                  "kind",
+                  "signature"
+                ],
+                "properties": {
+                  "test_id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "signature": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
