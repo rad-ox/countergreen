@@ -83,6 +83,95 @@ jobs:
           print("All 4 SVG assets parsed cleanly.")
           PY
 
+      - name: Audit public Markdown #anchors & anti-overclaim discipline
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          root = Path(".").resolve()
+          skill_dir = root / "skills" / "countergreen" if (root / "skills" / "countergreen" / "SKILL.md").is_file() else root
+          md_files = []
+          for p in (root / "README.md", root / "EDITIONS.md", skill_dir / "SKILL.md"):
+              if p.is_file():
+                  md_files.append(p)
+          for d in (root / "docs", root / ".github", skill_dir / "references"):
+              if d.is_dir():
+                  md_files.extend(sorted(d.rglob("*.md")))
+          md_files = list(dict.fromkeys(md_files))
+
+          def slug(heading: str) -> str:
+              t = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", heading)
+              t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
+              t = re.sub(r"`+|<[^>]+>", "", t)
+              t = t.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+              t = re.sub(r"[*~]", "", t).strip().lower()
+              return "".join("-" if c == " " else c for c in t if c.isalnum() or c in (" ", "-", "_"))
+
+          def anchors(text: str) -> set[str]:
+              out, seen, fence = set(), {}, False
+              for line in text.splitlines():
+                  if line.strip().startswith("```"):
+                      fence = not fence
+                      continue
+                  if fence:
+                      continue
+                  for m in re.finditer(r"""<(?:a|div|section|span|h[1-6])\b[^>]*\bid=["']([^"']+)["']""", line, re.I):
+                      out.add(m.group(1).lower())
+                  hm = re.match(r"^#{1,6}\s+(.*?)\s*#*\s*$", line)
+                  if hm:
+                      base = slug(hm.group(1))
+                      if base:
+                          n = seen.get(base, 0)
+                          seen[base] = n + 1
+                          out.add(base if n == 0 else f"{base}-{n}")
+              return out
+
+          neg_re = re.compile(r"\b(?:never|not|no|cannot|can't|does\s+not|doesn't|do\s+not|don't|without\s+claiming|non-claim|non_claim|forbid\w*|reject\w*|rule\s+out|misleading)\b", re.I)
+          overclaim_re = re.compile(
+              r"\b(?:world[- ]class|best[- ]in[- ]class|top[- ]tier|"
+              r"production[- ]ready|product[- ]ready|fully\s+compliant|end[- ]to[- ]end\s+compliant|"
+              r"externally\s+validated|adoption\s+proven|operator[- ]proven|"
+              r"(?:guarantees?|proves?)\s+(?:zero\s+bugs|absence\s+of\s+bugs|bug[- ]free)|"
+              r"eliminates?\s+all\s+bugs)\b",
+              re.I,
+          )
+          link_re = re.compile(r"\[[^\]]+\]\(([^)\s]+)")
+          cache, errors = {}, []
+          for p in md_files:
+              text = p.read_text(encoding="utf-8")
+              fence = False
+              for lineno, line in enumerate(text.splitlines(), 1):
+                  if line.strip().startswith("```"):
+                      fence = not fence
+                      continue
+                  if fence:
+                      continue
+                  prose = re.sub(r"`[^`]*`", "", line)
+                  for m in overclaim_re.finditer(prose):
+                      if not neg_re.search(prose[max(0, m.start() - 80):m.start()]):
+                          errors.append(f"{p.relative_to(root)}:{lineno}: unqualified overclaim {m.group(0)!r}")
+                  for m in link_re.finditer(line):
+                      tgt = m.group(1)
+                      if tgt.startswith(("http://", "https://", "mailto:")) or "#" not in tgt:
+                          continue
+                      fpart, frag = tgt.split("#", 1)
+                      if not frag:
+                          continue
+                      tp = p if not fpart else (p.parent / fpart).resolve()
+                      if not tp.is_file():
+                          errors.append(f"{p.relative_to(root)}:{lineno}: missing anchor target {tgt}")
+                          continue
+                      if tp not in cache:
+                          cache[tp] = anchors(tp.read_text(encoding="utf-8"))
+                      if frag.lower() not in cache[tp]:
+                          errors.append(f"{p.relative_to(root)}:{lineno}: broken #anchor {tgt}")
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print(f"Markdown audit clean across {len(md_files)} public files (0 broken anchors, 0 overclaims).")
+          PY
+
       - name: Run independent MIT verifier self-tests
         if: ${{ steps.scope.outputs.docs_only != 'true' }}
         run: python3 -B verifier/cg_verify.py --self-test

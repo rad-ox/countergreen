@@ -11,7 +11,7 @@ version=
 if [ -f "$here/VERSION" ]; then
 	version=$(tr -d ' \t\r\n' < "$here/VERSION")
 fi
-version=${COUNTERGREEN_VERSION:-${version:-0.4.0}}
+version=${COUNTERGREEN_VERSION:-${version:-0.4.1}}
 
 prefix=$HOME/.local
 skills_dir=$HOME/.copilot/skills
@@ -124,9 +124,16 @@ uninstall)
 	share_dir=$prefix/share/countergreen
 	bin_path=$prefix/bin/cg
 	skill_link=$skills_dir/countergreen
+	agents_link=$HOME/.agents/skills/countergreen
 	printf 'Uninstalling COUNTERGREEN from %s\n' "$prefix"
 	[ -e "$bin_path" ] || [ -L "$bin_path" ] && run rm -f "$bin_path"
 	[ -L "$skill_link" ] && run rm -f "$skill_link"
+	if [ -L "$agents_link" ] && [ "$agents_link" != "$skill_link" ]; then
+		agents_target=$(readlink "$agents_link" 2>/dev/null || true)
+		case "$agents_target" in
+		"$share_dir" | "$share_dir"/*) run rm -f "$agents_link" ;;
+		esac
+	fi
 	[ -d "$share_dir" ] && run rm -rf "$share_dir"
 	printf 'Done.\n'
 	exit 0

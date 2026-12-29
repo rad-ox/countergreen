@@ -165,8 +165,8 @@ def exact(candidates: list[Candidate], budget: int) -> tuple[int, ...]:
     min_costs = [budget] * (n + 1)
     for i in range(n - 1, -1, -1):
         candidate = candidates[i]
-        unions[i] = tuple(a | b for a, b in zip(candidate.masks, unions[i + 1]))
-        max_gains[i] = tuple(max(a.bit_count(), b) for a, b in zip(candidate.masks, max_gains[i + 1]))
+        unions[i] = tuple(a | b for a, b in zip(candidate.masks, unions[i + 1], strict=True))
+        max_gains[i] = tuple(max(a.bit_count(), b) for a, b in zip(candidate.masks, max_gains[i + 1], strict=True))
         min_costs[i] = min(candidate.cost, min_costs[i + 1])
 
     best_score = (*ZERO, 0, 0)
@@ -188,14 +188,14 @@ def exact(candidates: list[Candidate], budget: int) -> tuple[int, ...]:
         slots = min(n - i, remaining // floor) if floor else n - i
         upper = tuple(
             min((mask | suffix).bit_count(), count + slots * gain)
-            for mask, suffix, count, gain in zip(covered, unions[i], counts, max_gains[i])
+            for mask, suffix, count, gain in zip(covered, unions[i], counts, max_gains[i], strict=True)
         )
         if upper < best_score[:3]:
             continue
         if upper == best_score[:3]:
             needed = max(
                 ((target - count + gain - 1) // gain if target > count else 0)
-                for target, count, gain in zip(upper, counts, max_gains[i])
+                for target, count, gain in zip(upper, counts, max_gains[i], strict=True)
             )
             optimistic = (*upper, -(cost + needed * floor), -(len(chosen) + needed))
             if optimistic < best_score or (
@@ -206,7 +206,7 @@ def exact(candidates: list[Candidate], budget: int) -> tuple[int, ...]:
         candidate = candidates[i]
         stack.append((i + 1, covered, cost, chosen))
         if candidate.cost <= remaining:
-            combined = tuple(a | b for a, b in zip(covered, candidate.masks))
+            combined = tuple(a | b for a, b in zip(covered, candidate.masks, strict=True))
             # With nonnegative costs, including a candidate with no new
             # coverage cannot improve any extension of the current subset.
             if combined != covered:
@@ -223,7 +223,7 @@ def greedy(candidates: list[Candidate], budget: int) -> tuple[int, ...]:
         best_index = None
         for i, candidate in enumerate(candidates):
             if candidate.cost <= budget:
-                gains = tuple((mask & ~seen).bit_count() for mask, seen in zip(candidate.masks, covered))
+                gains = tuple((mask & ~seen).bit_count() for mask, seen in zip(candidate.masks, covered, strict=True))
                 key = (*gains, -candidate.cost, -i)
                 if key > best_key:
                     best_key, best_index = key, i
@@ -232,7 +232,7 @@ def greedy(candidates: list[Candidate], budget: int) -> tuple[int, ...]:
         candidate = candidates[best_index]
         selected.append(best_index)
         budget -= candidate.cost
-        covered = tuple(a | b for a, b in zip(covered, candidate.masks))
+        covered = tuple(a | b for a, b in zip(covered, candidate.masks, strict=True))
 
 
 def plan(matrix, budget: Amount, exact_limit: int, disposition: str) -> dict:

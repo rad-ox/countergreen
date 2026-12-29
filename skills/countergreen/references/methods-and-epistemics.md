@@ -38,7 +38,7 @@ For `R2`/`R3`, when a PR adds a public registration, command, schema, or handler
 - **Divergence:** `base`, `head`, or variant differ on an input; shows contrast, not which is right.
 - **Independent expected truth:** Pin `unchanged rule -> in-domain observation -> expected result`. Quote checks prove bytes, not scope, precedence, or independence. Narrow once before abstaining. Host/stdlib overflow needs an in-scope source.
 
-Follow the [HEAD-first decision table](../SKILL.md#3-head-first-obligation-falsification--authority):
+Follow the [HEAD-first decision table](../SKILL.md#3-head-first-obligation-falsification):
 
 - Defect: derive from unchanged independent BASE before comparing. Require a pinned ref, verbatim BASE quote (>=8 stripped UTF-8 bytes), clean suite, and repeated intended assertion failure on untouched `head`. Strict no-variant replay is the initial probe; never restore `base` as a variant.
 - Policy: changelogs don't govern. Before closing without a question, check the edited path, non-default options/providers, and siblings against unchanged contracts. If all options change `head`, the unsettled-choice branch doesn't apply; defects still need independent evidence.

@@ -239,7 +239,7 @@ def write_files(repo: Path, files: dict[str, str], *, force: bool = False) -> li
     cg_dir = repo / ".countergreen"
     if cg_dir.is_symlink():
         raise ValueError("refusing symlinked .countergreen directory")
-    for rel, content in files.items():
+    for rel in files:
         dest = repo / rel
         if dest.is_symlink():
             raise ValueError(f"refusing to overwrite symlink: {dest}")

@@ -281,7 +281,7 @@ def shape_errors(value, rule, path="$"):
         if not all(branches):
             return []
         if type(value) in (dict, list):
-            return next((errors for branch, errors in zip(rule, branches) if type(branch) is type(value)),
+            return next((errors for branch, errors in zip(rule, branches, strict=True) if type(branch) is type(value)),
                         [f"{path}: does not match allowed alternatives"])
         return [f"{path}: does not match allowed alternatives"]
     if isinstance(rule, str):
@@ -1429,7 +1429,7 @@ def _v1_witness():
                 test_cmd=["suite"], candidate=dict(cmd=["candidate"], patch_sha256=None,
                                                    summary=None, touched_paths=[]),
                 expected_source=dict(kind="spec", ref="catalog.md", quote="The quote.", quote_verified=True),
-                repeats=1, runs=dict(zip(V1_PHASES, (_run(), _run(), _run(), _run(False)))),
+                repeats=1, runs=dict(zip(V1_PHASES, (_run(), _run(), _run(), _run(False)), strict=True)),
                 witness_class="gap_witness", reason="", policy_question=None)
 
 

@@ -71,5 +71,5 @@ failures, bailouts, and zero tests are not assertion failures.
 For a human-readable receipt, run `cg verify receipt.json --as md` or
 `python3 verifier/cg_verify.py receipt.json --as md`. See the
 [Shadow CI template](../templates/workflows/countergreen-shadow.yml) for a
-non-blocking example and the [nine-command edition table](../README.md#cli-commands)
+non-blocking example and the [edition command matrix](../EDITIONS.md#2-command-matrix)
 for Free, Pro, and Enterprise capabilities.

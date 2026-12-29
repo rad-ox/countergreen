@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.1 (2026-12-29)
+
+- **Replay cache & hermetic correctness fixes:** Include `suite_on_head` executed IDs in `cache_key()` for `candidate_on_head` and `suite_on_variant` to prevent cross-suite cache poisoning; propagate `sandbox.network_denied` across warm cached `hermetic` replays; fix `$if windows` cross-compilation in `cg/runner/phase.v` across all editions.
+- **CLI, memory & installer hardening:** Reject `NaN`/`Inf`/out-of-range `--elapsed-seconds`, output aliasing (`--dispositions == --witness`), and symlink/existing temp targets (`O_CREAT|O_EXCL`) in `cg card`; fix `-gc none` leaks in public `cg/runner/git_ops.v` helpers, `mounts_digest()`, `LoadedConfig.destroy()`, `IntakePacket.destroy()`, Windows `copy_file_fallback()`, and Pro `sched.copy_patch()`; replace stripped `-prod` `assert`s with explicit panics; clean `~/.agents/skills/countergreen` in `install.sh --uninstall`.
+- **CI, verification & docs hygiene:** Fix broken `#anchor` links in `references/`, add public Markdown `#anchor` + anti-overclaim audit in `ci.yml`, add single-build `--free-bin` Free export and Windows/macOS `cross-check`, expand `vlint.toml` to 89 active rules, and clean all Python `ruff` (`E9,F,B`) diagnostics.
+
 ## v0.4.0 (2026-12-19)
 
 - **Native Rust (`cargo`, `cargo-nextest`) and V (`v_test`) adapters & Free ergonomics:** Added `cargo`, `cargo-nextest`, and `v_test` (auto-injecting `-nocolor -stats` + `VJOBS=1` with worktree-independent `<rel_path>::<fn>` IDs) native adapters, bounded 1-minimal `cg shrink` (with LSan-clean JSON encoding under `-gc none`), Free `cg handoff --owner-accepted` (DRIFT `0.3` draft + stub outside `.drift/`), and Vitest `disabled` status support.

@@ -103,7 +103,7 @@ def diff_path(value):
     if not match:
         raise ValueError("invalid quoted path in diff")
     decoded = bytearray()
-    escapes = dict(zip('\"\\abfnrtv', b'\"\\\a\b\f\n\r\t\v'))
+    escapes = dict(zip('\"\\abfnrtv', b'\"\\\a\b\f\n\r\t\v', strict=True))
     for token in re.findall(r"\\[0-7]{3}|\\.|[^\\]", match[1]):
         if not token.startswith("\\"):
             decoded.extend(token.encode("utf-8"))

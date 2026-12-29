@@ -128,7 +128,7 @@ python3 -B scripts/review_replay.py --cg-bin cg \
 Verify Countergreen witness artifacts with zero binary downloads (`mode: verifier`, MIT Python stdlib) — or run `mode: advisory` (`cg intake` + mutation triage) with a SHA-256-pinned Free release ([`action.yml`](action.yml), [Shadow CI Template](templates/workflows/countergreen-shadow.yml)):
 
 ```yaml
-- uses: rad-ox/countergreen@v0.4.0 # pin the immutable release commit SHA in production
+- uses: rad-ox/countergreen@v0.4.1 # pin the immutable release commit SHA in production
   with:
     mode: verifier     # zero-binary MIT verifier; or "advisory" for cg intake
     witness: path/to/witness.json
