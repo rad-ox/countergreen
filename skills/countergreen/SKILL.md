@@ -17,11 +17,11 @@ description: >-
 
 ### 1. Intake
 
-Pin refs/suite/isolation (`cg init`/`--profile starter`), run `cg intake --repo-root "$REPO" --base-ref "$BASE" --head-ref "$HEAD" --as md`, diff stat, and `head` suite (skip if green CI). `cg check --json`: BASE tests on HEAD (lead only). Red/unsafe → `safely_aborted`. Bounded sibling-only triage: [Siblings](references/sibling-triage.md) (`partial` exit).
+Pin refs/suite/isolation (`cg init`/`--profile starter`), run `cg intake --repo-root "$REPO" --base-ref "$BASE" --head-ref "$HEAD" --as md`, diff stat, and `head` suite via `cg qualify` (skip if green CI). `cg check --json`: BASE tests on HEAD (lead only). Red/unsafe → `safely_aborted`. Sibling-only triage: [Siblings](references/sibling-triage.md) (`partial` exit).
 
 ### 2. BYO Triage
 
-Stryker → `scripts/stryker_triage.py` (`usable_for_pr`); else inspect directly. Never generate mutants.
+Stryker → `scripts/stryker_triage.py` (`usable_for_pr`); else inspect. Never generate mutants.
 
 ### 3. HEAD-First Obligation Falsification
 

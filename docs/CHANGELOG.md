@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.0 (2026-12-31)
+
+- **`cg qualify`:** Run a repository's own suite in the hermetic sandbox with one command, without a BASE, oracle or candidate. Emits `countergreen.qualify/1`: exit `0` qualified, `1` not qualified. It is a preflight, so `cg verify` does not accept it.
+- **Automatic read-only mounts:** Under `hermetic`, `check`, `try`, `history` and `qualify` now find `.venv`, `venv` or `VIRTUAL_ENV` with its base Python, and the Gradle or Maven installation, dependency cache and JDK. Symlinked or unrecognized layouts are refused. **Changed default:** pytest suites in a virtual environment now run `hermetic` instead of `local_trusted`; pass `--sandbox-profile local_trusted` if they need the network.
+- **Gradle and Maven reports:** Only JUnit files written by the current run count. Stale or committed reports, and reports copied as test resources, were previously counted as executed tests. A build that fails before testing is now `report_missing`, not `ZERO_TESTS`. Gradle runs with `--no-build-cache`.
+- **Maven offline note:** The suggested flags now disable Maven's lock files, which cannot be created in a read-only repository.
+- **`cg intake` noise:** `callee_consumers` and `unpatched_sibling_callers` now require a production definition of the callee in the repository, so builtins, standard-library and third-party calls no longer trigger them. This adds one bounded `git grep` per frame.
+- **`cg intake` sources:** Sponsor links, badges and image-only lines no longer take `normative` spans, and Sphinx `docs/conf.py` counts as build configuration.
+
 ## v0.5.0 (2026-12-29)
 
 - **Zero-argument `cg` and `cg check`:** Run BASE's test files on HEAD's code in private copies and flag a possible false green when they fail there while HEAD's own suite passes. A failure counts only if the same test passes on BASE. Emits `countergreen.check/1`, re-derived by both `cg verify` and the MIT verifier.

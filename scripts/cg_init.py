@@ -30,16 +30,20 @@ def _find_line(path: Path, pattern: str) -> int:
 
 
 MAVEN_NOTE = ('hermetic runs are offline: mount the dependency cache read-only with --mount-ro '
-              '"$HOME/.m2/repository:/m2" --env-set MAVEN_ARGS=-Dmaven.repo.local=/m2')
+              '"$HOME/.m2/repository:/m2" --env-set "MAVEN_OPTS=-Dmaven.repo.local=/m2 -Daether.syncContext.named.factory=noop" '
+              '(cg check, try and qualify mount it automatically)')
 GRADLE_NOTE = ('hermetic runs are offline: mount the dependency cache read-only with --mount-ro '
-               '"$HOME/.gradle/caches:/gradle-ro" --env-set GRADLE_RO_DEP_CACHE=/gradle-ro')
+               '"$HOME/.gradle/caches:/gradle-ro" --env-set GRADLE_RO_DEP_CACHE=/gradle-ro '
+               '(cg check, try and qualify mount it, the JDK and Gradle automatically)')
 NODE_NOTE = ('node_modules is not part of a commit: hermetic replays need --mount-ro '
-             '"$PWD/node_modules:/repo/node_modules" (cg check and cg try copy it automatically)')
+             '"$PWD/node_modules:/repo/node_modules" (cg check, try and qualify copy it automatically)')
 CARGO_NOTE = "hermetic runs are offline: vendor dependencies or mount $CARGO_HOME read-only"
 # Merge one-file-per-class JUnit reports without evaluating any repository text.
-JUNIT_MERGE = ('; s=$?; { echo "<testsuites>"; find . -path "$2" -name "TEST-*.xml" -type f | LC_ALL=C sort | '
-               'while IFS= read -r f; do sed "s/^<?xml[^>]*?>//" "$f"; done; echo "</testsuites>"; } '
-               '> "$1"; exit "$s"')
+JUNIT_START = ': > "$1.start"; '
+JUNIT_MERGE = ('; s=$?; find . -path "$2" -name "TEST-*.xml" -type f -newer "$1.start" '
+               '! -path "*/build/resources/*" ! -path "*/target/test-classes/*" | LC_ALL=C sort > "$1.list"; '
+               'if [ -s "$1.list" ] || [ "$s" = 0 ]; then { echo "<testsuites>"; while IFS= read -r f; do '
+               'sed "s/^<?xml[^>]*?>//" "$f"; done < "$1.list"; echo "</testsuites>"; } > "$1"; fi; exit "$s"')
 
 
 def _regular(path: Path) -> bool:
@@ -110,7 +114,7 @@ def _detect_ecosystems(repo: Path) -> list[dict]:
     if _regular(repo / "pom.xml"):
         tool = "./mvnw" if _regular(repo / "mvnw") else "mvn"
         found.append(_runner(repo, "maven", "pytest_junit",
-                             ["sh", "-c", f"{tool} -B -o test{JUNIT_MERGE}", "sh", "{report}",
+                             ["sh", "-c", f"{JUNIT_START}{tool} -B -o test{JUNIT_MERGE}", "sh", "{report}",
                               "*/surefire-reports/*"], "pom.xml", "<artifactId>|<project", MAVEN_NOTE))
     else:
         for name in ("build.gradle.kts", "build.gradle", "settings.gradle.kts", "settings.gradle"):
@@ -118,7 +122,8 @@ def _detect_ecosystems(repo: Path) -> list[dict]:
                 tool = "./gradlew" if _regular(repo / "gradlew") else "gradle"
                 found.append(_runner(
                     repo, "gradle", "pytest_junit",
-                    ["sh", "-c", f"{tool} --offline --no-daemon --continue cleanTest test{JUNIT_MERGE}", "sh",
+                    ["sh", "-c", f"{JUNIT_START}{tool} --offline --no-daemon --no-build-cache --continue cleanTest "
+                     f"test{JUNIT_MERGE}", "sh",
                      "{report}", "*/test-results/*"], name, "plugins|include", GRADLE_NOTE))
                 break
     # 6. GitHub Actions workflow test hints

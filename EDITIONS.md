@@ -25,6 +25,7 @@ COUNTERGREEN is structured into three progressive editions — **Free**, **Pro**
 | Command | Free | Pro | Enterprise | Description |
 |---|:---:|:---:|:---:|---|
 | `cg` / `cg check` | ✅ | ✅ | ✅ | Run BASE's tests on HEAD's code in private copies and emit `countergreen.check/1`; failures count only when the same tests pass on BASE. |
+| `cg qualify` | ✅ | ✅ | ✅ | Run the existing suite (`--repeats`, default 2) in the hermetic sandbox and emit `countergreen.qualify/1`. A preflight, not evidence: no BASE, oracle, or candidate. |
 | `cg try` | ✅ | ✅ | ✅ | Replay one test file against HEAD and BASE, justified by one BASE line (`--because path:line`), emitting `countergreen.witness/2` and a review card. |
 | `cg history` | ✅ | ✅ | ✅ | Read-only `cg check` backtest over past first-parent commits (`--limit`, default 20; `--since`), emitting `countergreen.history/1`. |
 | `cg intake` | ✅ | ✅ | ✅ | Compile deterministic pre-hypothesis intake packet (`--as md` brief `<= 3 KiB` or `--as json`) with unchanged BASE `source_spans`, `[CONTEXT_ONLY]` frames, `callee_consumers`, and HEAD `suite_sensitivity`. |

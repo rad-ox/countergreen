@@ -1,5 +1,9 @@
-name: Countergreen Free advisory
+name: Countergreen
+author: Lukasz Radkiewicz (rad-ox)
 description: Run the base branch's tests against a pull request's code and report possible false greens, read-only.
+branding:
+  icon: check-circle
+  color: green
 inputs:
   mode:
     description: 'Action mode: "check" (default, BASE tests on HEAD code), "advisory" (cg intake/triage, runs no repository code) or "verifier" (zero-binary MIT verifier on a witness JSON file).'
@@ -9,13 +13,13 @@ inputs:
     default: ''
   version:
     description: Countergreen Free release version without the v prefix. Published releases pin their own version here.
-    default: '0.5.0'
+    default: '0.6.0'
   repository:
     description: Public GitHub release repository in owner/name form.
     default: 'rad-ox/countergreen'
   sha256:
     description: Pinned SHA-256 of the Linux x86_64 release tarball. Published releases pin their own digest here.
-    default: '1fba943329c0f4e797c8d22d7f2e48d583338afc12eb764b6daa287f2c94f6c0'
+    default: 'c6f037283d86903d4b2835224b7200498ecc8bede7f4bb79511b844e0173ee41'
   base-ref:
     description: Base commit ref; defaults to the merge commit's first parent (check mode), the pull request base SHA, or HEAD~1.
     default: ''

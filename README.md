@@ -90,18 +90,21 @@ No configuration files are required — start with [`SKILL.md`](skills/countergr
 npx skills add rad-ox/countergreen
 cg doctor --json
 
-# 2. Did this diff hide a regression by editing tests? (pytest, Vitest, Jest, node:test, Go, Cargo, V, Maven, Gradle)
+# 2. Does this repository's suite run green offline in the sandbox? (.venv, node_modules, Gradle, Maven found for you)
+cg qualify
+
+# 3. Did this diff hide a regression by editing tests? (pytest, Vitest, Jest, node:test, Go, Cargo, V, Maven, Gradle)
 cg                                                     # same as: cg check
 cg history --limit 50                                  # how often did it happen before?
 
-# 3. Try one test of your own, justified by one line that already exists on BASE
+# 4. Try one test of your own, justified by one line that already exists on BASE
 cg try tests/test_new.py --because docs/pricing.md:12  # prints a verified review card
 
-# 4. Orient on any green base..head diff (zero config required)
+# 5. Orient on any green base..head diff (zero config required)
 cg intake --repo-root "$REPO" \
   --base-ref "$BASE" --head-ref "$HEAD" --as md
 
-# 5. Full control: replay one candidate against an unchanged BASE oracle
+# 6. Full control: replay one candidate against an unchanged BASE oracle
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 cat <<'EOF' > "$TMP/test_candidate.py"
 # minimal distinguishing assertion
@@ -124,6 +127,7 @@ python3 -B scripts/review_replay.py --cg-bin cg \
 | Edition | Command | Purpose |
 |---|---|---|
 | Free | `cg` / `cg check` | Run BASE's tests on HEAD's code in private copies (`countergreen.check/1`). Exit `0` no regression, `1` BASE tests fail on HEAD, `2` inconclusive. |
+| Free | `cg qualify` | Preflight one revision: run its own suite in the hermetic sandbox (`countergreen.qualify/1`). Exit `0` qualified, `1` not, `2` usage error. |
 | Free | `cg try <test> --because <path:line>` | Replay one test file on HEAD and BASE; emits `countergreen.witness/2` and a review card. |
 | Free | `cg history` | Backtest past first-parent commits for false-green candidates (`countergreen.history/1`). |
 | Free | `cg intake` | Deterministic pre-hypothesis brief (`--as md` or `--as json`) with unchanged BASE quotes. |
@@ -153,7 +157,7 @@ python3 -B scripts/review_replay.py --cg-bin cg \
 Add one step to your existing test job, after its dependencies are installed (from `v0.5.0`):
 
 ```yaml
-- uses: rad-ox/countergreen@v0.5.0 # pin the immutable release commit SHA in production
+- uses: rad-ox/countergreen@v0.6.0 # pin the immutable release commit SHA in production
 ```
 
 It runs BASE's tests on the pull request's code and reports a possible false green as a warning and a job summary. It never fails the job for a finding, comments, or needs write permission; check out with `fetch-depth: 2` or more. The published action pins its own release tarball by SHA-256. See the [guide](docs/workflows/github-actions.md) for outputs, isolation, and the `advisory` mode.
@@ -161,7 +165,7 @@ It runs BASE's tests on the pull request's code and reports a possible false gre
 Or verify existing witness artifacts with zero binary downloads (MIT Python stdlib):
 
 ```yaml
-- uses: rad-ox/countergreen@v0.5.0 # pin the immutable release commit SHA in production
+- uses: rad-ox/countergreen@v0.6.0 # pin the immutable release commit SHA in production
   with:
     mode: verifier
     witness: path/to/witness.json

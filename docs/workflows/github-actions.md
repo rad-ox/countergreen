@@ -9,14 +9,14 @@ permissions: { contents: read }
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 2 # the merge commit and its base
           persist-credentials: false
       # ... set up your language and install dependencies ...
-      - uses: rad-ox/countergreen@<40-char-sha> # v0.5.0
+      - uses: rad-ox/countergreen@<40-char-sha> # v0.6.0
 ```
 
 The default `mode: check` runs the base branch's test files against the pull request's
@@ -56,7 +56,7 @@ permissions: { contents: read }
 
 jobs:
   advisory:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     continue-on-error: true # Do not make advisory findings a required check.
     steps:
@@ -68,7 +68,7 @@ jobs:
         id: countergreen
         with:
           mode: advisory
-          version: '0.5.0'
+          version: '0.6.0'
           sha256: '<64-hex-tarball-sha256>'
           # Optional: triage an existing report; this action does not generate it.
           # triage-report: reports/mutation.json
